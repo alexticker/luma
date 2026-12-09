@@ -5,7 +5,7 @@ use anim::{
     AnimMode, CLOSE_DURATION_SECS, OPEN_DURATION_SECS, OPEN_FADE_SECS, VsyncDriver,
     WM_FLYOUT_VSYNC, cubic_bezier_ease_out,
 };
-use crate::config::AppConfig;
+use crate::config::{AppConfig, Language};
 use crate::monitor::MonitorSnapshot;
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{D2dCanvas, apply_win11_backdrop, hit_test};
@@ -78,6 +78,7 @@ pub(super) struct FlyoutState {
     owner_hwnd: HWND,
     pub canvas: D2dCanvas,
     pub palette: ThemePalette,
+    pub language: Language,
     pub monitors: Vec<MonitorSnapshot>,
     pub linked: bool,
     pub show_contrast: bool,
@@ -134,6 +135,7 @@ impl FlyoutWindow {
             owner_hwnd,
             canvas,
             palette,
+            language: cfg.language,
             monitors: Vec::new(),
             linked: cfg.linked_sliders,
             show_contrast: cfg.show_contrast,
@@ -207,6 +209,7 @@ impl FlyoutWindow {
         let theme_changed = st.palette.is_dark != palette.is_dark;
         st.monitors = monitors;
         st.palette = palette;
+        st.language = cfg.language;
         st.linked = cfg.linked_sliders;
         st.show_contrast = cfg.show_contrast;
         st.show_input_source = cfg.show_input_source;

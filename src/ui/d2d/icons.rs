@@ -11,6 +11,7 @@ pub const ICON_MINUS: &str = "\u{E738}";
 pub const ICON_CHECKMARK: &str = "\u{E73E}";
 pub const ICON_DELETE: &str = "\u{E74D}";
 pub const ICON_KEYBOARD: &str = "\u{E765}";
+pub const ICON_GLOBE: &str = "\u{E774}";
 pub const ICON_COLOR: &str = "\u{E790}";
 pub const ICON_CONTRAST: &str = "\u{E793}";
 pub const ICON_POWER: &str = "\u{E7E8}";

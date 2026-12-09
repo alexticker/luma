@@ -6,6 +6,7 @@ pub mod wmi;
 mod worker;
 
 use crate::config::AppConfig;
+use crate::i18n::{EN_US, Strings};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -49,15 +50,19 @@ pub struct MonitorSnapshot {
 
 impl MonitorSnapshot {
     pub fn backend_badge(&self) -> &'static str {
+        self.backend_badge_i18n(&EN_US)
+    }
+
+    pub fn backend_badge_i18n(&self, s: &Strings) -> &'static str {
         if self.using_sdr {
             "HDR · SDR"
         } else {
             match self.backend {
                 ControlBackend::DdcCi { .. } => "DDC/CI",
-                ControlBackend::Wmi => "内置屏",
+                ControlBackend::Wmi => s.backend_internal,
                 ControlBackend::HdrSdr => "HDR · SDR",
-                ControlBackend::SoftwareGamma => "软件调光",
-                ControlBackend::None => "不支持",
+                ControlBackend::SoftwareGamma => s.backend_software,
+                ControlBackend::None => s.backend_unsupported,
             }
         }
     }

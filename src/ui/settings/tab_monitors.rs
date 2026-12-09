@@ -2,6 +2,7 @@ use super::anim::{SettingsAnim, action_key};
 use super::controls::draw_stepper;
 use super::{Action, HitBox};
 use crate::config::AppConfig;
+use crate::i18n::Strings;
 use crate::monitor::{HdrState, MonitorSnapshot};
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{
@@ -20,6 +21,7 @@ pub fn render_monitors(
     mut y: f32,
     cw: f32,
     cfg: &AppConfig,
+    s: &Strings,
     monitors: &[MonitorSnapshot],
     hover: &Option<Action>,
     pressed: &Option<Action>,
@@ -32,7 +34,7 @@ pub fn render_monitors(
     draw_text(
         rt,
         dwrite,
-        "显示器",
+        s.tab_displays,
         rect_f(cx, y, cw - 110.0, 38.0),
         28.0,
         WEIGHT_SEMIBOLD,
@@ -40,13 +42,14 @@ pub fn render_monitors(
         ALIGN_LEFT,
     );
     let ref_r = rect_f(cx + cw - 92.0, y + 3.0, 92.0, 32.0);
-    let (ref_hov, m) = anim.hover_alpha("RefreshMonitors", hover.as_ref() == Some(&Action::RefreshMonitors));
+    let (ref_hov, m) =
+        anim.hover_alpha("RefreshMonitors", hover.as_ref() == Some(&Action::RefreshMonitors));
     moving |= m;
     draw_fluent_button(
         rt,
         dwrite,
         ref_r,
-        "重新扫描",
+        s.rescan,
         false,
         ref_hov,
         pressed.as_ref() == Some(&Action::RefreshMonitors),
@@ -64,7 +67,7 @@ pub fn render_monitors(
         draw_text(
             rt,
             dwrite,
-            "未检测到显示器",
+            s.no_displays,
             er,
             13.5,
             WEIGHT_NORMAL,
@@ -89,7 +92,7 @@ pub fn render_monitors(
             pal.text_primary,
         );
         let name_line = if mon.is_primary {
-            format!("{} · 主显示器", mon.display_name)
+            format!("{} · {}", mon.display_name, s.primary_display)
         } else {
             mon.display_name.clone()
         };
@@ -104,14 +107,14 @@ pub fn render_monitors(
             ALIGN_LEFT,
         );
         let hdr_label = match mon.hdr_state {
-            HdrState::Active => "HDR 已开启",
-            HdrState::Supported => "支持 HDR",
+            HdrState::Active => s.hdr_active,
+            HdrState::Supported => s.hdr_ready,
             HdrState::Unsupported => "SDR",
         };
         draw_text(
             rt,
             dwrite,
-            &format!("{} · {}", mon.backend_badge(), hdr_label),
+            &format!("{} · {}", mon.backend_badge_i18n(s), hdr_label),
             rect_f(cx + 52.0, y + 36.0, cw - 130.0, 18.0),
             12.0,
             WEIGHT_NORMAL,
@@ -136,8 +139,8 @@ pub fn render_monitors(
         draw_text(
             rt,
             dwrite,
-            "最低亮度",
-            rect_f(cx + 20.0, r2_y, 64.0, 30.0),
+            s.min_brightness,
+            rect_f(cx + 20.0, r2_y, 72.0, 30.0),
             13.0,
             WEIGHT_NORMAL,
             pal.text_secondary,
@@ -146,7 +149,7 @@ pub fn render_monitors(
         moving |= draw_stepper(
             rt,
             dwrite,
-            cx + 88.0,
+            cx + 96.0,
             r2_y,
             &format!("{}%", ov.min_brightness),
             Action::MonitorMinDelta(mon.key.clone(), -5),
@@ -161,8 +164,8 @@ pub fn render_monitors(
         draw_text(
             rt,
             dwrite,
-            "最高亮度",
-            rect_f(cx + 220.0, r2_y, 64.0, 30.0),
+            s.max_brightness,
+            rect_f(cx + 224.0, r2_y, 72.0, 30.0),
             13.0,
             WEIGHT_NORMAL,
             pal.text_secondary,
@@ -171,7 +174,7 @@ pub fn render_monitors(
         moving |= draw_stepper(
             rt,
             dwrite,
-            cx + 288.0,
+            cx + 300.0,
             r2_y,
             &format!("{}%", ov.max_brightness),
             Action::MonitorMaxDelta(mon.key.clone(), -5),
@@ -187,8 +190,8 @@ pub fn render_monitors(
         draw_text(
             rt,
             dwrite,
-            "HDR 时调节 SDR 亮度",
-            rect_f(cx + 20.0, r3_y, 160.0, 24.0),
+            s.sdr_when_hdr,
+            rect_f(cx + 20.0, r3_y, 168.0, 24.0),
             13.0,
             WEIGHT_NORMAL,
             pal.text_primary,
@@ -202,27 +205,27 @@ pub fn render_monitors(
             pressed.as_ref() == Some(&sdr_act),
         );
         moving |= m;
-        let sdr_tr = rect_f(cx + 216.0, r3_y + 2.0, 40.0, 20.0);
+        let sdr_tr = rect_f(cx + 232.0, r3_y + 2.0, 40.0, 20.0);
         draw_fluent_toggle_animated(
             rt,
             dwrite,
             sdr_tr,
-            ov.use_sdr_when_hdr,
+            if ov.use_sdr_when_hdr { s.on } else { s.off },
             sdr_ta.pos,
             sdr_ta.hover,
             sdr_ta.press,
             pal,
         );
         hit_boxes.push(HitBox {
-            rect: rect_f(cx + 180.0, r3_y - 4.0, 82.0, 32.0),
+            rect: rect_f(cx + 190.0, r3_y - 4.0, 88.0, 32.0),
             action: sdr_act,
         });
 
         draw_text(
             rt,
             dwrite,
-            "隐藏此显示器",
-            rect_f(cr.right - 196.0, r3_y, 100.0, 24.0),
+            s.hide_display,
+            rect_f(cr.right - 202.0, r3_y, 102.0, 24.0),
             13.0,
             WEIGHT_NORMAL,
             pal.text_primary,
@@ -241,14 +244,14 @@ pub fn render_monitors(
             rt,
             dwrite,
             hid_tr,
-            ov.hidden,
+            if ov.hidden { s.on } else { s.off },
             hid_ta.pos,
             hid_ta.hover,
             hid_ta.press,
             pal,
         );
         hit_boxes.push(HitBox {
-            rect: rect_f(cr.right - 92.0, r3_y - 4.0, 82.0, 32.0),
+            rect: rect_f(cr.right - 98.0, r3_y - 4.0, 88.0, 32.0),
             action: hid_act,
         });
 

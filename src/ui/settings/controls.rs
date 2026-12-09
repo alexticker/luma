@@ -1,5 +1,6 @@
 use super::anim::{SettingsAnim, action_key};
 use super::{Action, HitBox};
+use crate::i18n::Strings;
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{
     ALIGN_LEFT, ICON_ADD, ICON_MINUS, WEIGHT_MEDIUM, WEIGHT_NORMAL, draw_fluent_card,
@@ -91,6 +92,7 @@ pub fn draw_toggle_card(
     description: Option<&str>,
     on: bool,
     act: Action,
+    s: &Strings,
     hover: &Option<Action>,
     pressed: &Option<Action>,
     anim: &mut SettingsAnim,
@@ -104,10 +106,11 @@ pub fn draw_toggle_card(
     let (card_hov, m2) = anim.hover_alpha(&key, is_hov);
 
     let (r, ch) = draw_settings_card(
-        rt, dwrite, cx, y, cw, icon, title, description, 90.0, card_hov, is_pre, pal,
+        rt, dwrite, cx, y, cw, icon, title, description, 96.0, card_hov, is_pre, pal,
     );
     let tr = rect_f(r.right - 56.0, y + (ch - 20.0) * 0.5, 40.0, 20.0);
-    draw_fluent_toggle_animated(rt, dwrite, tr, on, ta.pos, ta.hover, ta.press, pal);
+    let state_label = if on { s.on } else { s.off };
+    draw_fluent_toggle_animated(rt, dwrite, tr, state_label, ta.pos, ta.hover, ta.press, pal);
     hit_boxes.push(HitBox {
         rect: r,
         action: act,

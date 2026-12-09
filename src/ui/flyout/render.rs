@@ -27,6 +27,7 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
 
     let pal = st.palette;
+    let s = crate::i18n::strings(st.language);
     let monitors = st.monitors.clone();
     let linked = st.linked;
     let show_contrast = st.show_contrast;
@@ -53,7 +54,7 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             draw_text(
                 rt,
                 dwrite,
-                "未检测到显示器",
+                s.no_displays,
                 rect_f(inner_l, y, inner_r - inner_l, 56.0),
                 13.5,
                 WEIGHT_NORMAL,
@@ -339,11 +340,11 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
         }
 
         let status_label = match hover {
-            Some(HitRegion::FooterSettings) => Some("设置"),
-            Some(HitRegion::FooterSleep) => Some("关闭显示器"),
-            Some(HitRegion::FooterRefresh) => Some("刷新显示器"),
+            Some(HitRegion::FooterSettings) => Some(s.menu_settings),
+            Some(HitRegion::FooterSleep) => Some(s.menu_turn_off),
+            Some(HitRegion::FooterRefresh) => Some(s.menu_refresh),
             Some(HitRegion::FooterLink) => {
-                Some(if linked { "取消多屏联动" } else { "多屏亮度联动" })
+                Some(if linked { s.menu_unlink_displays } else { s.menu_link_displays })
             }
             _ => None,
         };
@@ -352,7 +353,7 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                 rt,
                 dwrite,
                 label,
-                rect_f(PAD_X, body_h, 160.0, FOOTER_H),
+                rect_f(PAD_X, body_h, 184.0, FOOTER_H),
                 12.0,
                 WEIGHT_NORMAL,
                 pal.text_secondary,

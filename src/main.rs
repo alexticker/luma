@@ -3,6 +3,7 @@
 mod autostart;
 mod config;
 mod hotkeys;
+mod i18n;
 mod monitor;
 mod scheduler;
 mod theme;
@@ -76,11 +77,12 @@ impl AppState {
         let primary_b = self.monitors.primary_brightness();
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
 
+        let s = i18n::strings(self.cfg.language);
         let tip = if let Some(first) = vis.first() {
             if vis.len() == 1 {
                 format!("Luma · {} ({}%)", first.display_name, first.brightness)
             } else {
-                format!("Luma · {} 台显示器 ({}%)", vis.len(), primary_b)
+                s.tray_multi_display_tip(vis.len(), primary_b)
             }
         } else {
             format!("Luma · {}%", primary_b)
@@ -341,7 +343,8 @@ unsafe extern "system" fn host_wnd_proc(
                 WM_CONTEXTMENU => {
                     app.flyout.hide();
                     let pal = current_palette(app.cfg.theme_mode);
-                    app.context_menu.show_at_cursor(pal, app.cfg.linked_sliders);
+                    app.context_menu
+                        .show_at_cursor(pal, app.cfg.linked_sliders, app.cfg.language);
                 }
                 _ => {}
             }

@@ -3,6 +3,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -106,6 +117,7 @@ impl Default for HotkeyRule {
 #[serde(default)]
 pub struct AppConfig {
     pub theme_mode: ThemeMode,
+    pub language: Language,
     pub open_at_login: bool,
     pub linked_sliders: bool,
     pub scroll_step: i32,
@@ -126,6 +138,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::System,
+            language: Language::Auto,
             open_at_login: false,
             linked_sliders: false,
             scroll_step: 5,

@@ -2,6 +2,7 @@ use super::anim::{SettingsAnim, action_key};
 use super::controls::{draw_stepper, draw_toggle_card};
 use super::{Action, HitBox};
 use crate::config::AppConfig;
+use crate::i18n::Strings;
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{
     ALIGN_LEFT, ICON_BRIGHTNESS, ICON_CLOCK, ICON_DELETE, WEIGHT_MEDIUM, WEIGHT_NORMAL,
@@ -19,6 +20,7 @@ pub fn render_schedule(
     mut y: f32,
     cw: f32,
     cfg: &AppConfig,
+    s: &Strings,
     hover: &Option<Action>,
     pressed: &Option<Action>,
     anim: &mut SettingsAnim,
@@ -30,7 +32,7 @@ pub fn render_schedule(
     draw_text(
         rt,
         dwrite,
-        "定时调光",
+        s.tab_schedules,
         rect_f(cx, y, cw - 110.0, 38.0),
         28.0,
         WEIGHT_SEMIBOLD,
@@ -44,7 +46,7 @@ pub fn render_schedule(
         rt,
         dwrite,
         add_r,
-        "+ 添加",
+        s.add_schedule,
         true,
         add_hov,
         pressed.as_ref() == Some(&Action::ScheduleAdd),
@@ -63,10 +65,11 @@ pub fn render_schedule(
         y,
         cw,
         ICON_CLOCK,
-        "启动时应用当前时段亮度",
+        s.apply_sched_startup,
         None,
         cfg.apply_schedule_on_startup,
         Action::ToggleApplySchedStartup,
+        s,
         hover,
         pressed,
         anim,
@@ -79,7 +82,7 @@ pub fn render_schedule(
     draw_text(
         rt,
         dwrite,
-        "时段列表",
+        s.sec_schedule_list,
         rect_f(cx, y, cw, 22.0),
         14.0,
         WEIGHT_SEMIBOLD,
@@ -122,14 +125,18 @@ pub fn render_schedule(
         );
 
         let sm_act = Action::ScheduleToggleSmooth(i);
-        let sm_r = rect_f(cr.right - 220.0, y + 12.0, 74.0, 28.0);
+        let sm_r = rect_f(cr.right - 228.0, y + 12.0, 80.0, 28.0);
         let (sm_hov, m) = anim.hover_alpha(&action_key(&sm_act), hover.as_ref() == Some(&sm_act));
         moving |= m;
         draw_fluent_button(
             rt,
             dwrite,
             sm_r,
-            if rule.smooth_transition { "平滑渐变" } else { "即时切换" },
+            if rule.smooth_transition {
+                s.transition_smooth
+            } else {
+                s.transition_instant
+            },
             rule.smooth_transition,
             sm_hov,
             pressed.as_ref() == Some(&sm_act),
@@ -150,10 +157,17 @@ pub fn render_schedule(
         moving |= m;
         let tog_r = rect_f(cr.right - 96.0, y + 16.0, 40.0, 20.0);
         draw_fluent_toggle_animated(
-            rt, dwrite, tog_r, rule.enabled, ta.pos, ta.hover, ta.press, pal,
+            rt,
+            dwrite,
+            tog_r,
+            if rule.enabled { s.on } else { s.off },
+            ta.pos,
+            ta.hover,
+            ta.press,
+            pal,
         );
         hit_boxes.push(HitBox {
-            rect: rect_f(cr.right - 134.0, y + 10.0, 82.0, 32.0),
+            rect: rect_f(cr.right - 138.0, y + 10.0, 86.0, 32.0),
             action: tog_act,
         });
 
@@ -188,8 +202,8 @@ pub fn render_schedule(
         draw_text(
             rt,
             dwrite,
-            "时",
-            rect_f(cx + 18.0, ry, 24.0, 30.0),
+            s.label_hour,
+            rect_f(cx + 18.0, ry, 34.0, 30.0),
             12.5,
             WEIGHT_NORMAL,
             pal.text_secondary,
@@ -198,7 +212,7 @@ pub fn render_schedule(
         moving |= draw_stepper(
             rt,
             dwrite,
-            cx + 42.0,
+            cx + 54.0,
             ry,
             &format!("{:02}", rule.hour),
             Action::ScheduleHourDelta(i, -1),
@@ -213,8 +227,8 @@ pub fn render_schedule(
         draw_text(
             rt,
             dwrite,
-            "分",
-            rect_f(cx + 162.0, ry, 24.0, 30.0),
+            s.label_minute,
+            rect_f(cx + 174.0, ry, 30.0, 30.0),
             12.5,
             WEIGHT_NORMAL,
             pal.text_secondary,
@@ -223,7 +237,7 @@ pub fn render_schedule(
         moving |= draw_stepper(
             rt,
             dwrite,
-            cx + 186.0,
+            cx + 206.0,
             ry,
             &format!("{:02}", rule.minute),
             Action::ScheduleMinDelta(i, -15),
@@ -238,8 +252,8 @@ pub fn render_schedule(
         draw_text(
             rt,
             dwrite,
-            "亮度",
-            rect_f(cx + 308.0, ry, 34.0, 30.0),
+            s.label_brightness,
+            rect_f(cx + 326.0, ry, 40.0, 30.0),
             12.5,
             WEIGHT_NORMAL,
             pal.text_secondary,
@@ -248,7 +262,7 @@ pub fn render_schedule(
         moving |= draw_stepper(
             rt,
             dwrite,
-            cx + 346.0,
+            cx + 368.0,
             ry,
             &format!("{}%", rule.brightness),
             Action::ScheduleBrightDelta(i, -5),

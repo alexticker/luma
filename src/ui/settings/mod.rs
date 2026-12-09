@@ -7,7 +7,8 @@ mod tab_schedule;
 
 use anim::{SettingsAnim, action_key};
 use crate::autostart;
-use crate::config::{AppConfig, ScheduleRule, ThemeMode};
+use crate::config::{AppConfig, Language, ScheduleRule, ThemeMode};
+use crate::i18n::strings;
 use crate::monitor::MonitorSnapshot;
 use crate::theme::{ThemePalette, current_palette};
 use crate::ui::d2d::{
@@ -71,6 +72,7 @@ pub(super) enum Action {
     SelectTab(Tab),
     ToggleAutostart,
     SetTheme(ThemeMode),
+    SetLanguage(Language),
     ToggleLinked,
     SetScrollStep(i32),
     ToggleInvertScroll,
@@ -350,6 +352,7 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
 
     let pal = st.palette;
     let cfg = st.cfg.clone();
+    let s = strings(cfg.language);
     let monitors = st.monitors.clone();
     let tab = st.tab;
     let hover = st.hover.clone();
@@ -386,10 +389,10 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
         // 2. Seamless Left NavigationView rail with connected elastic vertical accent pill
         let nav_pad = 12.0;
         let nav_items = [
-            (Tab::General, ICON_SETTINGS, "常规"),
-            (Tab::Monitors, ICON_MONITOR, "显示器"),
-            (Tab::Schedule, ICON_CLOCK, "定时调光"),
-            (Tab::Hotkeys, ICON_KEYBOARD, "快捷键"),
+            (Tab::General, ICON_SETTINGS, s.tab_general),
+            (Tab::Monitors, ICON_MONITOR, s.tab_displays),
+            (Tab::Schedule, ICON_CLOCK, s.tab_schedules),
+            (Tab::Hotkeys, ICON_KEYBOARD, s.tab_hotkeys),
         ];
         let mut ny = TITLEBAR_H + 18.0;
         for (t, glyph, label) in nav_items {
@@ -488,17 +491,19 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
         let start_y = TITLEBAR_H + 14.0 - scroll_y + enter_slide;
         let (end_y, tab_anim) = match tab {
             Tab::General => tab_general::render_general(
-                rt, dwrite, cx, start_y, cw, &cfg, &hover, &pressed, anim_ref, &pal, &mut hit_boxes,
+                rt, dwrite, cx, start_y, cw, &cfg, s, &hover, &pressed, anim_ref, &pal,
+                &mut hit_boxes,
             ),
             Tab::Monitors => tab_monitors::render_monitors(
-                rt, dwrite, cx, start_y, cw, &cfg, &monitors, &hover, &pressed, anim_ref, &pal,
+                rt, dwrite, cx, start_y, cw, &cfg, s, &monitors, &hover, &pressed, anim_ref, &pal,
                 &mut hit_boxes,
             ),
             Tab::Schedule => tab_schedule::render_schedule(
-                rt, dwrite, cx, start_y, cw, &cfg, &hover, &pressed, anim_ref, &pal, &mut hit_boxes,
+                rt, dwrite, cx, start_y, cw, &cfg, s, &hover, &pressed, anim_ref, &pal,
+                &mut hit_boxes,
             ),
             Tab::Hotkeys => tab_hotkeys::render_hotkeys(
-                rt, dwrite, cx, start_y, cw, &cfg, rec_hk, &hover, &pressed, anim_ref, &pal,
+                rt, dwrite, cx, start_y, cw, &cfg, s, rec_hk, &hover, &pressed, anim_ref, &pal,
                 &mut hit_boxes,
             ),
         };
@@ -572,6 +577,7 @@ fn handle_action(hwnd: HWND, st: &mut SettingsState, act: Action) {
             }
         }
         Action::SetTheme(mode) => st.cfg.theme_mode = mode,
+        Action::SetLanguage(lang) => st.cfg.language = lang,
         Action::ToggleLinked => st.cfg.linked_sliders = !st.cfg.linked_sliders,
         Action::SetScrollStep(step) => st.cfg.scroll_step = step,
         Action::ToggleInvertScroll => st.cfg.invert_scroll = !st.cfg.invert_scroll,

@@ -1,6 +1,6 @@
 [package]
 name = "luma"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "Luma — Native Windows 11 display brightness & DDC/CI control built with Rust and windows-rs"
 license = "MIT"
@@ -21,6 +21,7 @@ version = "0.101"
 features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_DirectWrite",

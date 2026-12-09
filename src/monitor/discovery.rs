@@ -81,7 +81,7 @@ pub(super) fn discover_monitors(
         } else if !slot_desc.is_empty() && slot_desc != "Generic PnP Monitor" {
             slot_desc
         } else {
-            format!("显示器 {}", idx + 1)
+            format!("Display {}", idx + 1)
         };
         let display_name = ov
             .custom_name

@@ -1,3 +1,5 @@
+use crate::config::Language;
+use crate::i18n::{Locale, strings};
 use crate::theme::ThemePalette;
 use crate::tray::{
     CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_REFRESH, CMD_TOGGLE_LINK,
@@ -34,7 +36,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::w;
 
 const WM_MENU_VSYNC: u32 = 0x8000 + 38;
-const MENU_W_DIP: f32 = 212.0;
+const MENU_W_ZH_DIP: f32 = 212.0;
+const MENU_W_EN_DIP: f32 = 228.0;
 const PAD_V: f32 = 4.0;
 const PAD_H: f32 = 4.0;
 const ITEM_H: f32 = 34.0;
@@ -164,7 +167,7 @@ impl FluentContextMenu {
         Some(Self { hwnd, state })
     }
 
-    pub fn show_at_cursor(&mut self, palette: ThemePalette, linked_sliders: bool) {
+    pub fn show_at_cursor(&mut self, palette: ThemePalette, linked_sliders: bool, lang: Language) {
         let st = unsafe { &mut *self.state };
         let theme_changed = st.palette.is_dark != palette.is_dark;
         st.palette = palette;
@@ -173,11 +176,12 @@ impl FluentContextMenu {
             apply_menu_border(self.hwnd, palette.is_dark);
         }
 
+        let s = strings(lang);
         st.entries = vec![
             MenuEntry::Item {
                 cmd: CMD_OPEN_FLYOUT,
                 icon: ICON_BRIGHTNESS,
-                label: "打开亮度面板",
+                label: s.menu_open_flyout,
                 checked: false,
             },
             MenuEntry::Separator,
@@ -188,32 +192,32 @@ impl FluentContextMenu {
                 } else {
                     ICON_LINK
                 },
-                label: "多屏亮度联动",
+                label: s.menu_link_displays,
                 checked: linked_sliders,
             },
             MenuEntry::Item {
                 cmd: CMD_REFRESH,
                 icon: ICON_REFRESH,
-                label: "刷新显示器",
+                label: s.menu_refresh,
                 checked: false,
             },
             MenuEntry::Item {
                 cmd: CMD_DISPLAYS_OFF,
                 icon: ICON_MOON,
-                label: "关闭显示器",
+                label: s.menu_turn_off,
                 checked: false,
             },
             MenuEntry::Separator,
             MenuEntry::Item {
                 cmd: CMD_OPEN_SETTINGS,
                 icon: ICON_SETTINGS,
-                label: "设置",
+                label: s.menu_settings,
                 checked: false,
             },
             MenuEntry::Item {
                 cmd: CMD_EXIT,
                 icon: ICON_POWER,
-                label: "退出",
+                label: s.menu_exit,
                 checked: false,
             },
         ];
@@ -245,7 +249,12 @@ impl FluentContextMenu {
         let work = mi.rcWork;
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
         let scale = dpi / 96.0;
-        let px_w = (MENU_W_DIP * scale).round() as i32;
+        let menu_w = if s.locale == Locale::EnUs {
+            MENU_W_EN_DIP
+        } else {
+            MENU_W_ZH_DIP
+        };
+        let px_w = (menu_w * scale).round() as i32;
         let px_h = (dip_h * scale).round() as i32;
         let margin = (8.0 * scale).round() as i32;
 
