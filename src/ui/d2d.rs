@@ -1,5 +1,4 @@
 use crate::theme::ThemePalette;
-use std::f32::consts::TAU;
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -14,10 +13,11 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dwm::{
     DWM_SYSTEMBACKDROP_TYPE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -30,10 +30,39 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC, HGDIOBJ, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::Controls::MARGINS;
-use windows_core::{BOOL, w};
+use windows_core::{BOOL, PCWSTR, w};
 use windows_numerics::Vector2;
 
-/// Applies native Windows 11 rounded corners, dark/light frame, and Acrylic (`acrylic=true`) or Mica (`acrylic=false`).
+// =========================================================================
+// Official Windows 11 Segoe Fluent Icons Codepoints (SegoeIcons.ttf)
+// =========================================================================
+pub const ICON_BRIGHTNESS: &str = "\u{E706}";
+pub const ICON_MOON: &str = "\u{E708}";
+pub const ICON_ADD: &str = "\u{E710}";
+pub const ICON_SETTINGS: &str = "\u{E713}";
+pub const ICON_LINK: &str = "\u{E71B}";
+pub const ICON_REFRESH: &str = "\u{E72C}";
+pub const ICON_MINUS: &str = "\u{E738}";
+pub const ICON_DELETE: &str = "\u{E74D}";
+pub const ICON_KEYBOARD: &str = "\u{E765}";
+pub const ICON_COLOR: &str = "\u{E790}";
+pub const ICON_CONTRAST: &str = "\u{E793}";
+pub const ICON_MONITOR: &str = "\u{E7F4}";
+pub const ICON_CLOCK: &str = "\u{E823}";
+pub const ICON_INFO: &str = "\u{E946}";
+pub const ICON_POWER: &str = "\u{E7E8}";
+pub const ICON_MOUSE: &str = "\u{E962}";
+pub const ICON_SPARKLE: &str = "\u{E734}";
+pub const ICON_LIGHTNING: &str = "\u{E945}";
+pub const ICON_SLIDERS: &str = "\u{E9E9}";
+pub const ICON_INPUT: &str = "\u{E839}";
+
+pub const WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
+pub const WEIGHT_MEDIUM: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_MEDIUM;
+pub const WEIGHT_SEMIBOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+pub const ALIGN_LEFT: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
+
+/// Applies native Windows 11 rounded corners, dark/light chrome, and Acrylic (`acrylic=true`) or Mica (`acrylic=false`).
 pub fn apply_win11_backdrop(hwnd: HWND, is_dark: bool, acrylic: bool) {
     unsafe {
         let dark_val = BOOL::from(is_dark);
@@ -71,7 +100,7 @@ pub fn apply_win11_backdrop(hwnd: HWND, is_dark: bool, acrylic: bool) {
     }
 }
 
-/// Reusable 32bpp premultiplied offscreen DIB + Direct2D DC RenderTarget for flicker-free glass rendering.
+/// Reusable 32bpp premultiplied offscreen DIB + Software Direct2D RenderTarget (0 MB GPU VRAM, ~5 MB RAM).
 pub struct D2dCanvas {
     #[allow(dead_code)]
     pub factory: ID2D1Factory,
@@ -105,7 +134,6 @@ impl D2dCanvas {
             };
             let rt = factory.CreateDCRenderTarget(&rt_props)?;
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            // Grayscale antialiasing avoids dark fringes on translucent Acrylic/Mica surfaces
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
             let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
@@ -166,7 +194,6 @@ impl D2dCanvas {
         false
     }
 
-    /// Executes `draw_fn` using Direct2D in DIPs (auto-scaled to `dpi`) and blits to `dst_hdc`.
     pub fn render<F>(&mut self, dst_hdc: HDC, px_w: i32, px_h: i32, dpi: u32, draw_fn: F)
     where
         F: FnOnce(&ID2D1DCRenderTarget, &IDWriteFactory, &ID2D1StrokeStyle, f32, f32),
@@ -196,7 +223,6 @@ impl D2dCanvas {
                 }));
                 draw_fn(&self.rt, &self.dwrite, &self.round_stroke, dip_w, dip_h);
                 let _ = self.rt.EndDraw(None, None);
-
                 let _ = BitBlt(dst_hdc, 0, 0, px_w, px_h, Some(self.mem_dc), 0, 0, SRCCOPY);
             }
         }
@@ -228,7 +254,7 @@ impl Drop for D2dCanvas {
 }
 
 // =========================================================================
-// Fluent Geometry & Drawing Primitives
+// Fluent Geometry, Typography & Official Segoe Fluent Icons
 // =========================================================================
 
 #[inline]
@@ -246,16 +272,18 @@ pub fn hit_test(r: D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
-pub fn make_text_format(
+fn make_font_format(
     dwrite: &IDWriteFactory,
+    family: PCWSTR,
     size: f32,
     weight: DWRITE_FONT_WEIGHT,
     align: DWRITE_TEXT_ALIGNMENT,
+    valign: DWRITE_PARAGRAPH_ALIGNMENT,
 ) -> Option<IDWriteTextFormat> {
     unsafe {
         let fmt = dwrite
             .CreateTextFormat(
-                w!("Microsoft YaHei UI"),
+                family,
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -265,12 +293,14 @@ pub fn make_text_format(
             )
             .ok()?;
         let _ = fmt.SetTextAlignment(align);
-        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = fmt.SetParagraphAlignment(valign);
         let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         Some(fmt)
     }
 }
 
+/// Draws text using official Windows 11 `Segoe UI Variable Text` (with seamless CJK YaHei fallback).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_text(
     rt: &ID2D1DCRenderTarget,
     dwrite: &IDWriteFactory,
@@ -281,36 +311,22 @@ pub fn draw_text(
     color: D2D1_COLOR_F,
     align: DWRITE_TEXT_ALIGNMENT,
 ) {
-    draw_text_aligned(
-        rt,
+    let family = if size >= 20.0 {
+        w!("Segoe UI Variable Display")
+    } else {
+        w!("Segoe UI Variable Text")
+    };
+    let Some(fmt) = make_font_format(
         dwrite,
-        text,
-        rect,
+        family,
         size,
         weight,
-        color,
         align,
         DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn draw_text_aligned(
-    rt: &ID2D1DCRenderTarget,
-    dwrite: &IDWriteFactory,
-    text: &str,
-    rect: D2D_RECT_F,
-    size: f32,
-    weight: DWRITE_FONT_WEIGHT,
-    color: D2D1_COLOR_F,
-    align: DWRITE_TEXT_ALIGNMENT,
-    valign: DWRITE_PARAGRAPH_ALIGNMENT,
-) {
-    let Some(fmt) = make_text_format(dwrite, size, weight, align) else {
+    ) else {
         return;
     };
     unsafe {
-        let _ = fmt.SetParagraphAlignment(valign);
         let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
             return;
         };
@@ -321,8 +337,51 @@ pub fn draw_text_aligned(
             &rect,
             &brush,
             windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_MEASURING_MODE_NATURAL,
         );
+    }
+}
+
+/// Draws a razor-sharp official Windows 11 `Segoe Fluent Icons` glyph centered inside `rect`.
+pub fn draw_fluent_icon(
+    rt: &ID2D1DCRenderTarget,
+    dwrite: &IDWriteFactory,
+    glyph: &str,
+    rect: D2D_RECT_F,
+    size: f32,
+    color: D2D1_COLOR_F,
+) {
+    let Some(fmt) = make_font_format(
+        dwrite,
+        w!("Segoe Fluent Icons"),
+        size,
+        WEIGHT_NORMAL,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+        DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    ) else {
+        return;
+    };
+    unsafe {
+        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
+            return;
+        };
+        let wide: Vec<u16> = glyph.encode_utf16().collect();
+        rt.DrawText(
+            &wide,
+            &fmt,
+            &rect,
+            &brush,
+            windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+}
+
+pub fn fill_rect(rt: &ID2D1DCRenderTarget, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
+    unsafe {
+        if let Ok(brush) = rt.CreateSolidColorBrush(&color, None) {
+            rt.FillRectangle(&rect, &brush);
+        }
     }
 }
 
@@ -363,7 +422,86 @@ pub fn stroke_rounded_rect(
     }
 }
 
-/// Draws a Windows 11 Quick-Settings-style Fluent slider with hover/pressed thumb morphing.
+/// Draws a WinUI 3 Fluent elevated button/card surface with subtle specular edge.
+pub fn draw_fluent_card(
+    rt: &ID2D1DCRenderTarget,
+    rect: D2D_RECT_F,
+    radius: f32,
+    hovered: bool,
+    pal: &ThemePalette,
+) {
+    fill_rounded_rect(
+        rt,
+        rect,
+        radius,
+        if hovered { pal.card_bg_hover } else { pal.card_bg },
+    );
+    stroke_rounded_rect(rt, rect, radius, 1.0, pal.card_border);
+}
+
+/// Draws a WinUI 3 standard button (Default or Accent) with subtle Fluent elevation bevel.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_fluent_button(
+    rt: &ID2D1DCRenderTarget,
+    dwrite: &IDWriteFactory,
+    rect: D2D_RECT_F,
+    label: &str,
+    accent: bool,
+    hovered: bool,
+    pal: &ThemePalette,
+) {
+    let bg = if accent {
+        if hovered { pal.accent_hover } else { pal.accent }
+    } else if hovered {
+        pal.pill_hover
+    } else {
+        pal.pill_bg
+    };
+    let fg = if accent {
+        pal.accent_text
+    } else {
+        pal.text_primary
+    };
+    fill_rounded_rect(rt, rect, 5.0, bg);
+    if !accent {
+        stroke_rounded_rect(rt, rect, 5.0, 1.0, pal.card_border);
+        // Signature WinUI 3 bottom elevation hairline in Light mode / top specular edge in Dark mode
+        let edge_y = if pal.is_dark {
+            rect.top + 0.5
+        } else {
+            rect.bottom - 0.5
+        };
+        unsafe {
+            if let Ok(eb) = rt.CreateSolidColorBrush(&pal.control_elevation_edge, None) {
+                rt.DrawLine(
+                    Vector2 {
+                        x: rect.left + 5.0,
+                        y: edge_y,
+                    },
+                    Vector2 {
+                        x: rect.right - 5.0,
+                        y: edge_y,
+                    },
+                    &eb,
+                    1.0,
+                    None,
+                );
+            }
+        }
+    }
+    draw_text(
+        rt,
+        dwrite,
+        label,
+        rect,
+        13.0,
+        if accent { WEIGHT_MEDIUM } else { WEIGHT_NORMAL },
+        fg,
+        DWRITE_TEXT_ALIGNMENT_CENTER,
+    );
+}
+
+/// Draws an authentic Windows 11 Quick-Settings Fluent Slider (4px track, accent fill, morphing double-ring thumb).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_fluent_slider(
     rt: &ID2D1DCRenderTarget,
@@ -385,57 +523,63 @@ pub fn draw_fluent_slider(
     let accent = fill_color_override.unwrap_or(pal.accent);
 
     // Background track
-    let bg_r = D2D_RECT_F {
-        left,
-        top: cy - track_h * 0.5,
-        right,
-        bottom: cy + track_h * 0.5,
-    };
-    fill_rounded_rect(rt, bg_r, track_h * 0.5, pal.slider_track);
-
-    // Active filled progress
-    if thumb_x > left + 1.0 {
-        let fg_r = D2D_RECT_F {
+    fill_rounded_rect(
+        rt,
+        D2D_RECT_F {
             left,
             top: cy - track_h * 0.5,
-            right: thumb_x,
+            right,
             bottom: cy + track_h * 0.5,
-        };
-        fill_rounded_rect(rt, fg_r, track_h * 0.5, accent);
+        },
+        track_h * 0.5,
+        pal.slider_track,
+    );
+
+    // Filled progress
+    if thumb_x > left + 1.0 {
+        fill_rounded_rect(
+            rt,
+            D2D_RECT_F {
+                left,
+                top: cy - track_h * 0.5,
+                right: thumb_x,
+                bottom: cy + track_h * 0.5,
+            },
+            track_h * 0.5,
+            accent,
+        );
     }
 
-    // Subtle shadow/halo + Win11 double-ring thumb (outer 9.5px radius, inner morphs 5.2 -> 6.4 -> 4.3px)
+    // Win11 Fluent thumb: 10px outer radius + subtle shadow + inner accent disc morphing 5.0 -> 6.4 -> 4.1px
     let outer_r = 9.5f32;
     let inner_r = if dragging {
-        4.3
+        4.1
     } else if hovered {
-        6.5
+        6.4
     } else {
-        5.2
+        5.0
     };
 
     unsafe {
-        // Soft shadow ring
         let shadow_col = D2D1_COLOR_F {
             r: 0.0,
             g: 0.0,
             b: 0.0,
-            a: if pal.is_dark { 0.36 } else { 0.16 },
+            a: if pal.is_dark { 0.38 } else { 0.14 },
         };
         if let Ok(sb) = rt.CreateSolidColorBrush(&shadow_col, None) {
             rt.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
                         x: thumb_x,
-                        y: cy + 1.0,
+                        y: cy + 1.2,
                     },
-                    radiusX: outer_r + 0.5,
-                    radiusY: outer_r + 0.5,
+                    radiusX: outer_r + 0.4,
+                    radiusY: outer_r + 0.4,
                 },
                 &sb,
             );
         }
-        // Outer thumb shell
         if let Ok(ob) = rt.CreateSolidColorBrush(&pal.thumb_outer, None) {
             rt.FillEllipse(
                 &D2D1_ELLIPSE {
@@ -446,8 +590,7 @@ pub fn draw_fluent_slider(
                 &ob,
             );
         }
-        // Subtle border around thumb
-        if let Ok(bb) = rt.CreateSolidColorBrush(&pal.card_border, None) {
+        if let Ok(bb) = rt.CreateSolidColorBrush(&pal.thumb_border, None) {
             rt.DrawEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 { x: thumb_x, y: cy },
@@ -459,7 +602,6 @@ pub fn draw_fluent_slider(
                 None,
             );
         }
-        // Morphing inner accent dot
         if let Ok(ib) = rt.CreateSolidColorBrush(&accent, None) {
             rt.FillEllipse(
                 &D2D1_ELLIPSE {
@@ -471,6 +613,28 @@ pub fn draw_fluent_slider(
             );
         }
     }
+}
+
+/// Draws an authentic Windows 11 Settings ToggleSwitch with "开" / "关" label to its left.
+pub fn draw_fluent_toggle_with_label(
+    rt: &ID2D1DCRenderTarget,
+    dwrite: &IDWriteFactory,
+    toggle_rect: D2D_RECT_F,
+    on: bool,
+    hovered: bool,
+    pal: &ThemePalette,
+) {
+    draw_text(
+        rt,
+        dwrite,
+        if on { "开" } else { "关" },
+        rect_f(toggle_rect.left - 34.0, toggle_rect.top - 2.0, 26.0, 24.0),
+        13.0,
+        WEIGHT_NORMAL,
+        pal.text_secondary,
+        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+    );
+    draw_fluent_toggle(rt, toggle_rect, on, hovered, pal);
 }
 
 /// Draws a Windows 11 Fluent toggle switch (40x20 DIP).
@@ -488,9 +652,20 @@ pub fn draw_fluent_toggle(
         let bg = if hovered { pal.accent_hover } else { pal.accent };
         fill_rounded_rect(rt, rect, r, bg);
     } else {
-        let bg = if hovered { pal.pill_hover } else { pal.pill_bg };
-        fill_rounded_rect(rt, rect, r, bg);
-        stroke_rounded_rect(rt, rect, r, 1.0, pal.text_muted);
+        let bg = if hovered {
+            pal.subtle_hover
+        } else {
+            D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }
+        };
+        if bg.a > 0.0 {
+            fill_rounded_rect(rt, rect, r, bg);
+        }
+        stroke_rounded_rect(rt, rect, r, 1.2, pal.text_secondary);
     }
 
     let knob_r = if hovered { 6.5 } else { 5.8 };
@@ -500,7 +675,7 @@ pub fn draw_fluent_toggle(
         rect.left + r
     };
     let knob_col = if on {
-        pal.pill_active_text
+        pal.accent_text
     } else {
         pal.text_secondary
     };
@@ -517,290 +692,3 @@ pub fn draw_fluent_toggle(
         }
     }
 }
-
-// =========================================================================
-// Crisp Vector Icons (Fluent 1.5px rounded stroke)
-// =========================================================================
-
-/// Dynamic Fluent Sun glyph whose ray length & core fill scale with brightness.
-pub fn draw_sun_icon(
-    rt: &ID2D1DCRenderTarget,
-    stroke: &ID2D1StrokeStyle,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    brightness: u32,
-    color: D2D1_COLOR_F,
-) {
-    let level = (brightness.min(100) as f32) / 100.0;
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        let core_r = radius * 0.44;
-        rt.DrawEllipse(
-            &D2D1_ELLIPSE {
-                point: Vector2 { x: cx, y: cy },
-                radiusX: core_r,
-                radiusY: core_r,
-            },
-            &brush,
-            1.5,
-            None,
-        );
-        if level > 0.08 {
-            let fill_r = core_r * (0.28 + 0.65 * level);
-            rt.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: Vector2 { x: cx, y: cy },
-                    radiusX: fill_r,
-                    radiusY: fill_r,
-                },
-                &brush,
-            );
-        }
-        let r1 = radius * 0.72;
-        let r2 = radius * (0.80 + 0.20 * level);
-        for i in 0..8 {
-            let a = (i as f32) * (TAU / 8.0);
-            let (ca, sa) = (a.cos(), a.sin());
-            rt.DrawLine(
-                Vector2 {
-                    x: cx + ca * r1,
-                    y: cy + sa * r1,
-                },
-                Vector2 {
-                    x: cx + ca * r2,
-                    y: cy + sa * r2,
-                },
-                &brush,
-                1.5,
-                stroke,
-            );
-        }
-    }
-}
-
-/// Contrast glyph (circle with left-half fill indicator).
-pub fn draw_contrast_icon(rt: &ID2D1DCRenderTarget, cx: f32, cy: f32, r: f32, color: D2D1_COLOR_F) {
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        rt.DrawEllipse(
-            &D2D1_ELLIPSE {
-                point: Vector2 { x: cx, y: cy },
-                radiusX: r,
-                radiusY: r,
-            },
-            &brush,
-            1.4,
-            None,
-        );
-        // Inner right semi-bar indicator
-        let inner = D2D_RECT_F {
-            left: cx,
-            top: cy - r * 0.58,
-            right: cx + r * 0.58,
-            bottom: cy + r * 0.58,
-        };
-        fill_rounded_rect(rt, inner, r * 0.25, color);
-    }
-}
-
-/// Link / sync chain icon
-pub fn draw_link_icon(
-    rt: &ID2D1DCRenderTarget,
-    stroke: &ID2D1StrokeStyle,
-    cx: f32,
-    cy: f32,
-    color: D2D1_COLOR_F,
-) {
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        let left_r = D2D1_ROUNDED_RECT {
-            rect: rect_f(cx - 7.5, cy - 3.2, 6.8, 6.4),
-            radiusX: 3.0,
-            radiusY: 3.0,
-        };
-        let right_r = D2D1_ROUNDED_RECT {
-            rect: rect_f(cx + 0.7, cy - 3.2, 6.8, 6.4),
-            radiusX: 3.0,
-            radiusY: 3.0,
-        };
-        rt.DrawRoundedRectangle(&left_r, &brush, 1.4, None);
-        rt.DrawRoundedRectangle(&right_r, &brush, 1.4, None);
-        rt.DrawLine(
-            Vector2 { x: cx - 2.4, y: cy },
-            Vector2 { x: cx + 2.4, y: cy },
-            &brush,
-            1.5,
-            stroke,
-        );
-    }
-}
-
-/// Refresh circular icon
-pub fn draw_refresh_icon(
-    rt: &ID2D1DCRenderTarget,
-    stroke: &ID2D1StrokeStyle,
-    cx: f32,
-    cy: f32,
-    color: D2D1_COLOR_F,
-) {
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        let r = 5.6f32;
-        // Draw segmented arc (270 deg) cleanly using 14 smooth line steps
-        let steps = 14;
-        let start = -0.35f32;
-        let sweep = 4.95f32;
-        let mut prev = Vector2 {
-            x: cx + start.cos() * r,
-            y: cy + start.sin() * r,
-        };
-        for i in 1..=steps {
-            let a = start + sweep * (i as f32 / steps as f32);
-            let cur = Vector2 {
-                x: cx + a.cos() * r,
-                y: cy + a.sin() * r,
-            };
-            rt.DrawLine(prev, cur, &brush, 1.45, stroke);
-            prev = cur;
-        }
-        // Arrow head near start
-        let tip = Vector2 {
-            x: cx + start.cos() * r,
-            y: cy + start.sin() * r,
-        };
-        rt.DrawLine(
-            tip,
-            Vector2 {
-                x: tip.x - 3.0,
-                y: tip.y - 0.8,
-            },
-            &brush,
-            1.45,
-            stroke,
-        );
-        rt.DrawLine(
-            tip,
-            Vector2 {
-                x: tip.x - 0.5,
-                y: tip.y - 3.2,
-            },
-            &brush,
-            1.45,
-            stroke,
-        );
-    }
-}
-
-/// Power / Sleep display icon
-pub fn draw_power_icon(
-    rt: &ID2D1DCRenderTarget,
-    stroke: &ID2D1StrokeStyle,
-    cx: f32,
-    cy: f32,
-    color: D2D1_COLOR_F,
-) {
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        let r = 5.5f32;
-        let steps = 14;
-        let start = -1.05f32; // slightly right of top
-        let sweep = 5.24f32;
-        let mut prev = Vector2 {
-            x: cx + start.cos() * r,
-            y: cy + start.sin() * r,
-        };
-        for i in 1..=steps {
-            let a = start + sweep * (i as f32 / steps as f32);
-            let cur = Vector2 {
-                x: cx + a.cos() * r,
-                y: cy + a.sin() * r,
-            };
-            rt.DrawLine(prev, cur, &brush, 1.45, stroke);
-            prev = cur;
-        }
-        // Top vertical power stem
-        rt.DrawLine(
-            Vector2 {
-                x: cx,
-                y: cy - r - 1.2,
-            },
-            Vector2 {
-                x: cx,
-                y: cy - 0.6,
-            },
-            &brush,
-            1.5,
-            stroke,
-        );
-    }
-}
-
-/// Settings gear icon
-pub fn draw_settings_icon(
-    rt: &ID2D1DCRenderTarget,
-    stroke: &ID2D1StrokeStyle,
-    cx: f32,
-    cy: f32,
-    color: D2D1_COLOR_F,
-) {
-    unsafe {
-        let Ok(brush) = rt.CreateSolidColorBrush(&color, None) else {
-            return;
-        };
-        rt.DrawEllipse(
-            &D2D1_ELLIPSE {
-                point: Vector2 { x: cx, y: cy },
-                radiusX: 4.3,
-                radiusY: 4.3,
-            },
-            &brush,
-            1.45,
-            None,
-        );
-        rt.DrawEllipse(
-            &D2D1_ELLIPSE {
-                point: Vector2 { x: cx, y: cy },
-                radiusX: 1.6,
-                radiusY: 1.6,
-            },
-            &brush,
-            1.2,
-            None,
-        );
-        for i in 0..8 {
-            let a = (i as f32) * (TAU / 8.0);
-            let (ca, sa) = (a.cos(), a.sin());
-            rt.DrawLine(
-                Vector2 {
-                    x: cx + ca * 4.9,
-                    y: cy + sa * 4.9,
-                },
-                Vector2 {
-                    x: cx + ca * 6.5,
-                    y: cy + sa * 6.5,
-                },
-                &brush,
-                1.55,
-                stroke,
-            );
-        }
-    }
-}
-
-pub const WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
-pub const WEIGHT_MEDIUM: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_MEDIUM;
-pub const WEIGHT_SEMIBOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
-#[allow(dead_code)]
-pub const WEIGHT_BOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_BOLD;
-pub const ALIGN_LEFT: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;

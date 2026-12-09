@@ -44,6 +44,7 @@ pub const COMMON_INPUTS: &[(u32, &str)] = &[
     (0x01, "VGA"),
 ];
 
+#[allow(dead_code)]
 pub fn input_source_label(code: u32) -> String {
     // Low byte carries the standard MCCS input value on most monitors
     let low = code & 0xFF;

@@ -41,12 +41,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
     GetWindowLongPtrW, KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, WM_COMMAND,
-    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_NCCREATE, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSEXW, WS_POPUP,
+    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_MBUTTONUP,
+    WM_NCCREATE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_POPUP,
 };
 use windows_core::w;
 
+const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const TIMER_SCHEDULE: usize = 10;
 const TIMER_TRANSITION: usize = 11;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
@@ -116,6 +116,8 @@ impl AppState {
         if let Some(ref mut sw) = self.settings_win {
             sw.show(self.cfg.clone(), all, pal);
         }
+        // Hide flyout AFTER Settings takes foreground so Windows never drops focus behind other apps
+        self.flyout.hide();
     }
 
     fn apply_brightness_to_all(&mut self, target: u32) {
@@ -282,7 +284,7 @@ unsafe extern "system" fn host_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if msg == WM_NCCREATE {
-        return LRESULT(1);
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     let ptr = unsafe {
         GetWindowLongPtrW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA)
@@ -312,10 +314,14 @@ unsafe extern "system" fn host_wnd_proc(
 
     match msg {
         WM_LUMA_TRAY => {
-            // NOTIFYICON_VERSION_4 packs event in LOWORD(lparam)
+            // NOTIFYICON_VERSION_4 packs the notification event in LOWORD(lparam).
+            // A single left-click fires BOTH WM_LBUTTONUP and NIN_SELECT back-to-back,
+            // so we MUST handle ONLY NIN_SELECT / NIN_KEYSELECT (otherwise the flyout
+            // opens on WM_LBUTTONUP and immediately closes 1ms later on NIN_SELECT!).
+            // Similarly, right-click fires both WM_RBUTTONUP and WM_CONTEXTMENU.
             let event = (lparam.0 & 0xFFFF) as u32;
             match event {
-                WM_LBUTTONUP | NIN_SELECT => {
+                NIN_SELECT | NIN_KEYSELECT => {
                     app.toggle_flyout();
                 }
                 WM_MBUTTONUP => {
@@ -323,7 +329,7 @@ unsafe extern "system" fn host_wnd_proc(
                     app.cfg.save();
                     app.sync_ui();
                 }
-                WM_RBUTTONUP | WM_CONTEXTMENU => {
+                WM_CONTEXTMENU => {
                     app.flyout.hide();
                     app.tray.show_context_menu(app.cfg.linked_sliders);
                 }
