@@ -35,6 +35,7 @@ pub const CMD_TOGGLE_LINK: usize = 1003;
 pub const CMD_DISPLAYS_OFF: usize = 1004;
 pub const CMD_OPEN_SETTINGS: usize = 1005;
 pub const CMD_EXIT: usize = 1006;
+pub const CMD_OPEN_UPDATE: usize = 1007;
 
 const TRAY_UID: u32 = 0x4C55_4D41; // "LUMA"
 

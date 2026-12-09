@@ -62,11 +62,11 @@
 - **多显示器管理**：支持每台显示器独立设置最低/最高亮度范围、显示隐藏开关、多屏亮度联动以及滚轮步进调节。
 - **定时调光**：按时间段自动调整亮度，支持平滑渐变过渡与开机自动应用当前时段亮度。
 - **全局快捷键**：基于 Win32 `RegisterHotKey` 实现，支持自定义亮度增减、呼出/隐藏面板及关闭显示器快捷键。
-- **单文件运行**：使用 Rust 与 `windows-rs` 编译为独立 `.exe`，无需安装额外运行时。
+- **单文件与内置更新**：使用 Rust 与 `windows-rs` 编译为独立 `.exe`，原生支持 **Windows x64** 与 **Windows ARM64**，支持应用内 SHA-256 校验自更新。
 
 ## 下载使用
 
-前往 [Releases](https://github.com/alexticker/luma/releases/latest) 页面下载最新版本的 `luma.exe`（Windows 10/11 x64），双击即可运行。
+前往 [Releases](https://github.com/alexticker/luma/releases/latest) 页面下载对应架构的独立可执行文件（`luma-x64.exe` 或 `luma-arm64.exe`，支持 Windows 10/11 x64 与 ARM64），双击即可运行。
 
 ## 从源码构建
 

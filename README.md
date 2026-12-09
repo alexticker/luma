@@ -62,11 +62,11 @@
 - **Multi-Monitor Controls**: Per-display minimum/maximum brightness limits, monitor visibility toggles, linked brightness adjustment, and mouse-wheel control.
 - **Time-of-Day Scheduling**: Automatic brightness rules with optional smooth transitions and startup catch-up.
 - **Global Hotkeys**: Configurable keyboard shortcuts via Win32 `RegisterHotKey` (brightness up/down, toggle flyout, turn displays off).
-- **Single Executable**: Standalone Windows `.exe` built with Rust and `windows-rs`, requiring no external runtime.
+- **Single Executable & Self-Update**: Standalone Windows `.exe` for both **x64** and **ARM64** built with Rust and `windows-rs`, with built-in SHA-256 verified updates.
 
 ## Download
 
-Download the latest standalone `luma.exe` from the [Releases](https://github.com/alexticker/luma/releases/latest) page (Windows 10/11 x64).
+Download the latest standalone binary (`luma-x64.exe` or `luma-arm64.exe`) from the [Releases](https://github.com/alexticker/luma/releases/latest) page (Windows 10/11 x64 & ARM64).
 
 ## Build
 

@@ -17,6 +17,7 @@ use crate::ui::d2d::{
     fill_rounded_rect, hit_test, rect_f,
 };
 use crate::ui::vsync::VsyncDriver;
+use crate::updater::UpdateState;
 use std::mem::size_of;
 use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -52,6 +53,8 @@ use windows_numerics::Matrix3x2;
 
 pub const WM_SETTINGS_CONFIG_CHANGED: u32 = 0x8000 + 30;
 pub const WM_SETTINGS_REFRESH_MONITORS: u32 = 0x8000 + 31;
+pub const WM_SETTINGS_CHECK_UPDATE: u32 = 0x8000 + 32;
+pub const WM_SETTINGS_INSTALL_UPDATE: u32 = 0x8000 + 33;
 const WM_SETTINGS_VSYNC: u32 = 0x8000 + 39;
 
 const WIN_W_DIP: f32 = 880.0;
@@ -71,6 +74,9 @@ pub(super) enum Tab {
 pub(super) enum Action {
     SelectTab(Tab),
     ToggleAutostart,
+    ToggleAutoUpdates,
+    CheckForUpdates,
+    InstallUpdate,
     SetTheme(ThemeMode),
     SetLanguage(Language),
     ToggleLinked,
@@ -109,6 +115,7 @@ struct SettingsState {
     canvas: D2dCanvas,
     cfg: AppConfig,
     monitors: Vec<MonitorSnapshot>,
+    update_state: UpdateState,
     palette: ThemePalette,
     tab: Tab,
     scroll_y: f32,
@@ -173,6 +180,7 @@ impl SettingsWindow {
             canvas,
             cfg,
             monitors,
+            update_state: UpdateState::Idle,
             palette,
             tab: Tab::General,
             scroll_y: 0.0,
@@ -249,17 +257,31 @@ impl SettingsWindow {
         Some(Self { hwnd, state })
     }
 
-    pub fn show(&mut self, cfg: AppConfig, monitors: Vec<MonitorSnapshot>, palette: ThemePalette) {
+    pub fn show(
+        &mut self,
+        cfg: AppConfig,
+        monitors: Vec<MonitorSnapshot>,
+        palette: ThemePalette,
+        update_state: UpdateState,
+        scroll_to_bottom: bool,
+    ) {
         let st = unsafe { &mut *self.state };
         let theme_changed = st.palette.is_dark != palette.is_dark;
         st.cfg = cfg;
         st.cfg.open_at_login = autostart::is_enabled();
         st.monitors = monitors;
+        st.update_state = update_state;
         st.palette = palette;
         st.recording_hotkey = None;
         st.pressed = None;
         st.visible = true;
+        if scroll_to_bottom {
+            st.tab = Tab::General;
+        }
         st.anim.on_tab_changed(st.tab);
+        if scroll_to_bottom {
+            st.anim.scroll_target = 9999.0;
+        }
         if theme_changed {
             apply_win11_backdrop(self.hwnd, palette.is_dark, false);
         }
@@ -284,11 +306,17 @@ impl SettingsWindow {
         wake_vsync(st);
     }
 
-    pub fn update_data(&mut self, monitors: Vec<MonitorSnapshot>, palette: ThemePalette) {
+    pub fn update_data(
+        &mut self,
+        monitors: Vec<MonitorSnapshot>,
+        palette: ThemePalette,
+        update_state: UpdateState,
+    ) {
         let st = unsafe { &mut *self.state };
         let theme_changed = st.palette.is_dark != palette.is_dark;
         st.monitors = monitors;
         st.palette = palette;
+        st.update_state = update_state;
         if theme_changed {
             apply_win11_backdrop(self.hwnd, palette.is_dark, false);
         }
@@ -354,6 +382,7 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
     let cfg = st.cfg.clone();
     let s = strings(cfg.language);
     let monitors = st.monitors.clone();
+    let update_state = st.update_state.clone();
     let tab = st.tab;
     let hover = st.hover.clone();
     let pressed = st.pressed.clone();
@@ -491,8 +520,8 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
         let start_y = TITLEBAR_H + 14.0 - scroll_y + enter_slide;
         let (end_y, tab_anim) = match tab {
             Tab::General => tab_general::render_general(
-                rt, dwrite, cx, start_y, cw, &cfg, s, &hover, &pressed, anim_ref, &pal,
-                &mut hit_boxes,
+                rt, dwrite, cx, start_y, cw, &cfg, s, &update_state, &hover, &pressed, anim_ref,
+                &pal, &mut hit_boxes,
             ),
             Tab::Monitors => tab_monitors::render_monitors(
                 rt, dwrite, cx, start_y, cw, &cfg, s, &monitors, &hover, &pressed, anim_ref, &pal,
@@ -575,6 +604,29 @@ fn handle_action(hwnd: HWND, st: &mut SettingsState, act: Action) {
             if autostart::set_enabled(next) {
                 st.cfg.open_at_login = next;
             }
+        }
+        Action::ToggleAutoUpdates => st.cfg.auto_check_updates = !st.cfg.auto_check_updates,
+        Action::CheckForUpdates => {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(st.owner_hwnd),
+                    WM_SETTINGS_CHECK_UPDATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            return;
+        }
+        Action::InstallUpdate => {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(st.owner_hwnd),
+                    WM_SETTINGS_INSTALL_UPDATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            return;
         }
         Action::SetTheme(mode) => st.cfg.theme_mode = mode,
         Action::SetLanguage(lang) => st.cfg.language = lang,

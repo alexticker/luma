@@ -9,6 +9,7 @@ mod scheduler;
 mod theme;
 mod tray;
 mod ui;
+mod updater;
 
 use config::{AppConfig, HotkeyAction};
 use hotkeys::HotkeyManager;
@@ -17,8 +18,8 @@ use scheduler::BrightnessScheduler;
 use std::mem::size_of;
 use theme::{current_palette, system_taskbar_light_theme};
 use tray::{
-    CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_REFRESH, CMD_TOGGLE_LINK,
-    TrayIcon, WM_LUMA_TRAY,
+    CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_OPEN_UPDATE, CMD_REFRESH,
+    CMD_TOGGLE_LINK, TrayIcon, WM_LUMA_TRAY,
 };
 use ui::context_menu::FluentContextMenu;
 use ui::flyout::{
@@ -26,8 +27,14 @@ use ui::flyout::{
     FLYOUT_ACT_TOGGLE_LINK, FlyoutWindow, WM_FLYOUT_ACTION, WM_FLYOUT_SET_BRIGHTNESS,
     WM_FLYOUT_SET_CONTRAST, WM_FLYOUT_SET_INPUT, WM_FLYOUT_TOGGLE_SDR,
 };
-use ui::settings::{SettingsWindow, WM_SETTINGS_CONFIG_CHANGED, WM_SETTINGS_REFRESH_MONITORS};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use ui::settings::{
+    SettingsWindow, WM_SETTINGS_CHECK_UPDATE, WM_SETTINGS_CONFIG_CHANGED,
+    WM_SETTINGS_INSTALL_UPDATE, WM_SETTINGS_REFRESH_MONITORS,
+};
+use updater::{UpdateManager, WM_LUMA_UPDATE_RELAUNCH, WM_LUMA_UPDATE_STATE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{
@@ -51,6 +58,7 @@ use windows_core::w;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 const TIMER_SCHEDULE: usize = 10;
 const TIMER_TRANSITION: usize = 11;
+const TIMER_STARTUP_UPDATE: usize = 12;
 const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const PBT_POWERSETTINGCHANGE: usize = 0x8013;
 
@@ -64,9 +72,11 @@ struct AppState {
     settings_win: Option<SettingsWindow>,
     hotkeys: HotkeyManager,
     scheduler: BrightnessScheduler,
+    updater: UpdateManager,
     startup_schedule_checked: bool,
     msg_show_flyout: u32,
     power_notify: Option<HPOWERNOTIFY>,
+    single_instance_mutex: Option<HANDLE>,
 }
 
 impl AppState {
@@ -92,7 +102,7 @@ impl AppState {
             .update(primary_b, pal.taskbar_light, dpi, &tip);
         self.flyout.update_data(vis, pal, &self.cfg);
         if let Some(ref mut sw) = self.settings_win {
-            sw.update_data(all, pal);
+            sw.update_data(all, pal, self.updater.state());
         }
     }
 
@@ -113,7 +123,7 @@ impl AppState {
         self.context_menu.hide();
     }
 
-    fn open_settings(&mut self) {
+    fn open_settings(&mut self, scroll_to_updates: bool) {
         let pal = current_palette(self.cfg.theme_mode);
         let all = self.monitors.snapshots();
         if self.settings_win.is_none() {
@@ -121,7 +131,13 @@ impl AppState {
                 SettingsWindow::create(self.hwnd, self.cfg.clone(), all.clone(), pal);
         }
         if let Some(ref mut sw) = self.settings_win {
-            sw.show(self.cfg.clone(), all, pal);
+            sw.show(
+                self.cfg.clone(),
+                all,
+                pal,
+                self.updater.state(),
+                scroll_to_updates,
+            );
         }
         // Hide flyout / context menu AFTER Settings takes foreground so Windows never drops focus
         self.flyout.hide();
@@ -146,8 +162,12 @@ fn main() {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
 
+    // Remove any leftover `.old` / `.new` binary from a prior self-update
+    updater::cleanup_old_binary();
+
     // Optional read-only diagnostics mode: `luma.exe --diagnostics <out_file>`
     let args: Vec<String> = std::env::args().collect();
+    let is_updated_relaunch = args.iter().any(|a| a == "--updated");
     if let Some(pos) = args.iter().position(|a| a == "--diagnostics") {
         let cfg = AppConfig::load();
         let list = monitor::diagnose_displays(&cfg);
@@ -174,17 +194,33 @@ fn main() {
         return;
     }
 
-    // Single-instance guard: second launch directly wakes the existing Luma flyout
+    // Single-instance guard: second launch directly wakes the existing Luma flyout.
+    // On `--updated` relaunch, briefly wait for the previous instance to release its mutex.
     let msg_show_flyout = unsafe { RegisterWindowMessageW(w!("LumaShowFlyoutSingleInstance")) };
-    let _mutex = unsafe { CreateMutexW(None, false, w!("Local\\LumaSingleInstanceMutex")) };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        unsafe {
-            if let Ok(existing) = FindWindowW(w!("LumaControllerHostClass"), None) {
-                let _ = PostMessageW(Some(existing), msg_show_flyout, WPARAM(0), LPARAM(0));
+    let mut single_instance_mutex: Option<HANDLE> = None;
+    let max_tries = if is_updated_relaunch { 20 } else { 1 };
+    for attempt in 0..max_tries {
+        let h = unsafe { CreateMutexW(None, false, w!("Local\\LumaSingleInstanceMutex")).ok() };
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            if let Some(handle) = h {
+                unsafe {
+                    let _ = CloseHandle(handle);
+                }
             }
-            CoUninitialize();
+            if is_updated_relaunch && attempt + 1 < max_tries {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            }
+            unsafe {
+                if let Ok(existing) = FindWindowW(w!("LumaControllerHostClass"), None) {
+                    let _ = PostMessageW(Some(existing), msg_show_flyout, WPARAM(0), LPARAM(0));
+                }
+                CoUninitialize();
+            }
+            return;
         }
-        return;
+        single_instance_mutex = h;
+        break;
     }
 
     let mut cfg = AppConfig::load();
@@ -240,6 +276,7 @@ fn main() {
         .ok()
     };
 
+    let auto_check_updates = cfg.auto_check_updates;
     let state = Box::into_raw(Box::new(AppState {
         hwnd,
         cfg,
@@ -250,9 +287,11 @@ fn main() {
         settings_win: None,
         hotkeys,
         scheduler: BrightnessScheduler::new(),
+        updater: UpdateManager::new(hwnd),
         startup_schedule_checked: false,
         msg_show_flyout,
         power_notify,
+        single_instance_mutex,
     }));
 
     unsafe {
@@ -263,6 +302,10 @@ fn main() {
         );
         // Check time-of-day brightness schedules every 15s (negligible CPU)
         SetTimer(Some(hwnd), TIMER_SCHEDULE, 15_000, None);
+        // One-shot startup update check 20s after launch (no 24h periodic polling)
+        if auto_check_updates {
+            SetTimer(Some(hwnd), TIMER_STARTUP_UPDATE, 20_000, None);
+        }
     }
 
     // Standard Win32 message loop (sleeps cleanly in kernel with 0% idle CPU)
@@ -280,6 +323,9 @@ fn main() {
         boxed.hotkeys.unregister_all(hwnd);
         if let Some(pn) = boxed.power_notify.take() {
             let _ = UnregisterPowerSettingNotification(pn);
+        }
+        if let Some(m) = boxed.single_instance_mutex.take() {
+            let _ = CloseHandle(m);
         }
         boxed.monitors.send(MonitorCommand::Shutdown);
         drop(boxed);
@@ -343,8 +389,13 @@ unsafe extern "system" fn host_wnd_proc(
                 WM_CONTEXTMENU => {
                     app.flyout.hide();
                     let pal = current_palette(app.cfg.theme_mode);
-                    app.context_menu
-                        .show_at_cursor(pal, app.cfg.linked_sliders, app.cfg.language);
+                    let avail = app.updater.available_version();
+                    app.context_menu.show_at_cursor(
+                        pal,
+                        app.cfg.linked_sliders,
+                        app.cfg.language,
+                        avail.as_deref(),
+                    );
                 }
                 _ => {}
             }
@@ -361,7 +412,8 @@ unsafe extern "system" fn host_wnd_proc(
                     app.sync_ui();
                 }
                 CMD_DISPLAYS_OFF => app.monitors.send(MonitorCommand::TurnOffDisplays),
-                CMD_OPEN_SETTINGS => app.open_settings(),
+                CMD_OPEN_SETTINGS => app.open_settings(false),
+                CMD_OPEN_UPDATE => app.open_settings(true),
                 CMD_EXIT => unsafe { PostQuitMessage(0) },
                 _ => {}
             }
@@ -433,7 +485,7 @@ unsafe extern "system" fn host_wnd_proc(
                 }
                 FLYOUT_ACT_REFRESH => app.monitors.send(MonitorCommand::Refresh),
                 FLYOUT_ACT_SLEEP_DISPLAYS => app.monitors.send(MonitorCommand::TurnOffDisplays),
-                FLYOUT_ACT_OPEN_SETTINGS => app.open_settings(),
+                FLYOUT_ACT_OPEN_SETTINGS => app.open_settings(false),
                 _ => {}
             }
             LRESULT(0)
@@ -450,6 +502,30 @@ unsafe extern "system" fn host_wnd_proc(
         }
         WM_SETTINGS_REFRESH_MONITORS => {
             app.monitors.send(MonitorCommand::Refresh);
+            LRESULT(0)
+        }
+        WM_SETTINGS_CHECK_UPDATE => {
+            app.updater.check_for_updates(false);
+            LRESULT(0)
+        }
+        WM_SETTINGS_INSTALL_UPDATE => {
+            app.updater.start_download_and_install();
+            LRESULT(0)
+        }
+        WM_LUMA_UPDATE_STATE => {
+            app.sync_ui();
+            LRESULT(0)
+        }
+        WM_LUMA_UPDATE_RELAUNCH => {
+            if let Some(m) = app.single_instance_mutex.take() {
+                unsafe {
+                    let _ = CloseHandle(m);
+                }
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--updated").spawn();
+            }
+            unsafe { PostQuitMessage(0) };
             LRESULT(0)
         }
         WM_HOTKEY => {
@@ -499,6 +575,13 @@ unsafe extern "system" fn host_wnd_proc(
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_TRANSITION);
                     }
+                }
+            } else if wparam.0 == TIMER_STARTUP_UPDATE {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_STARTUP_UPDATE);
+                }
+                if app.cfg.auto_check_updates {
+                    app.updater.check_for_updates(true);
                 }
             }
             LRESULT(0)

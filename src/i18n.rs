@@ -102,6 +102,24 @@ pub struct Strings {
     pub hk_toggle_flyout: &'static str,
     pub hk_displays_off: &'static str,
     pub hk_recording: &'static str,
+    // About & Updates
+    pub sec_about: &'static str,
+    pub auto_check_updates: &'static str,
+    pub auto_check_updates_desc: &'static str,
+    pub btn_check_updates: &'static str,
+    pub btn_checking: &'static str,
+    pub btn_update_now: &'static str,
+    pub btn_downloading: &'static str,
+    pub btn_installing: &'static str,
+    pub update_idle_desc: &'static str,
+    pub update_checking_desc: &'static str,
+    pub update_up_to_date: &'static str,
+    pub update_installing_desc: &'static str,
+    pub update_err_network: &'static str,
+    pub update_err_no_asset: &'static str,
+    pub update_err_write: &'static str,
+    pub update_err_checksum: &'static str,
+    pub update_err_install: &'static str,
 }
 
 impl Strings {
@@ -109,6 +127,27 @@ impl Strings {
         match self.locale {
             Locale::ZhCn => format!("Luma · {count} 台显示器 ({brightness}%)"),
             Locale::EnUs => format!("Luma · {count} displays ({brightness}%)"),
+        }
+    }
+
+    pub fn update_available_desc(&self, ver: &str) -> String {
+        match self.locale {
+            Locale::ZhCn => format!("发现新版本 {ver}"),
+            Locale::EnUs => format!("Update available: {ver}"),
+        }
+    }
+
+    pub fn update_downloading_desc(&self, pct: u32) -> String {
+        match self.locale {
+            Locale::ZhCn => format!("正在下载更新... {pct}%"),
+            Locale::EnUs => format!("Downloading update... {pct}%"),
+        }
+    }
+
+    pub fn menu_update_available(&self, ver: &str) -> String {
+        match self.locale {
+            Locale::ZhCn => format!("有可用更新 ({ver})"),
+            Locale::EnUs => format!("Update available ({ver})"),
         }
     }
 }
@@ -176,6 +215,23 @@ pub const ZH_CN: Strings = Strings {
     hk_toggle_flyout: "显示 / 隐藏面板",
     hk_displays_off: "关闭显示器",
     hk_recording: "请按下组合键...",
+    sec_about: "关于",
+    auto_check_updates: "自动检查更新",
+    auto_check_updates_desc: "应用启动时检查新版本",
+    btn_check_updates: "检查更新",
+    btn_checking: "检查中...",
+    btn_update_now: "立即更新",
+    btn_downloading: "下载中...",
+    btn_installing: "安装中...",
+    update_idle_desc: "从 GitHub 检查最新版本",
+    update_checking_desc: "正在检查更新...",
+    update_up_to_date: "已是最新版本",
+    update_installing_desc: "正在替换文件并重启...",
+    update_err_network: "网络请求失败，请检查网络连接",
+    update_err_no_asset: "该版本暂无适配当前架构的安装包",
+    update_err_write: "当前目录无写入权限，请手动替换",
+    update_err_checksum: "文件校验失败，已取消更新",
+    update_err_install: "更新安装失败",
 };
 
 pub const EN_US: Strings = Strings {
@@ -241,4 +297,21 @@ pub const EN_US: Strings = Strings {
     hk_toggle_flyout: "Toggle flyout",
     hk_displays_off: "Turn off displays",
     hk_recording: "Press keys...",
+    sec_about: "About",
+    auto_check_updates: "Automatically check for updates",
+    auto_check_updates_desc: "Check for new releases on startup",
+    btn_check_updates: "Check for updates",
+    btn_checking: "Checking...",
+    btn_update_now: "Update now",
+    btn_downloading: "Downloading...",
+    btn_installing: "Installing...",
+    update_idle_desc: "Check GitHub for the latest release",
+    update_checking_desc: "Checking for updates...",
+    update_up_to_date: "You're up to date",
+    update_installing_desc: "Replacing binary and restarting...",
+    update_err_network: "Network error while checking or downloading",
+    update_err_no_asset: "No binary available for this architecture",
+    update_err_write: "Cannot write to app folder; update manually",
+    update_err_checksum: "Checksum verification failed",
+    update_err_install: "Failed to install update",
 };

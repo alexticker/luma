@@ -2,12 +2,13 @@ use crate::config::Language;
 use crate::i18n::{Locale, strings};
 use crate::theme::ThemePalette;
 use crate::tray::{
-    CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_REFRESH, CMD_TOGGLE_LINK,
+    CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_OPEN_UPDATE, CMD_REFRESH,
+    CMD_TOGGLE_LINK,
 };
 use crate::ui::d2d::{
-    ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CHECKMARK, ICON_LINK, ICON_MOON, ICON_POWER,
-    ICON_REFRESH, ICON_SETTINGS, WEIGHT_NORMAL, apply_win11_backdrop, draw_fluent_icon, draw_text,
-    fill_rect, fill_rounded_rect, hit_test, rect_f,
+    ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CHECKMARK, ICON_DOWNLOAD, ICON_LINK, ICON_MOON,
+    ICON_POWER, ICON_REFRESH, ICON_SETTINGS, WEIGHT_NORMAL, apply_win11_backdrop, draw_fluent_icon,
+    draw_text, fill_rect, fill_rounded_rect, hit_test, rect_f,
 };
 use crate::ui::vsync::{VsyncDriver, ease_out_fluent, exp_damp_factor, lerp};
 use std::mem::size_of;
@@ -62,8 +63,8 @@ enum MenuEntry {
     Item {
         cmd: usize,
         icon: &'static str,
-        label: &'static str,
-        checked: bool,
+        label: String,
+        accent_icon: bool,
     },
     Separator,
 }
@@ -167,7 +168,13 @@ impl FluentContextMenu {
         Some(Self { hwnd, state })
     }
 
-    pub fn show_at_cursor(&mut self, palette: ThemePalette, linked_sliders: bool, lang: Language) {
+    pub fn show_at_cursor(
+        &mut self,
+        palette: ThemePalette,
+        linked_sliders: bool,
+        lang: Language,
+        available_update: Option<&str>,
+    ) {
         let st = unsafe { &mut *self.state };
         let theme_changed = st.palette.is_dark != palette.is_dark;
         st.palette = palette;
@@ -177,12 +184,12 @@ impl FluentContextMenu {
         }
 
         let s = strings(lang);
-        st.entries = vec![
+        let mut entries = vec![
             MenuEntry::Item {
                 cmd: CMD_OPEN_FLYOUT,
                 icon: ICON_BRIGHTNESS,
-                label: s.menu_open_flyout,
-                checked: false,
+                label: s.menu_open_flyout.to_string(),
+                accent_icon: false,
             },
             MenuEntry::Separator,
             MenuEntry::Item {
@@ -192,35 +199,44 @@ impl FluentContextMenu {
                 } else {
                     ICON_LINK
                 },
-                label: s.menu_link_displays,
-                checked: linked_sliders,
+                label: s.menu_link_displays.to_string(),
+                accent_icon: linked_sliders,
             },
             MenuEntry::Item {
                 cmd: CMD_REFRESH,
                 icon: ICON_REFRESH,
-                label: s.menu_refresh,
-                checked: false,
+                label: s.menu_refresh.to_string(),
+                accent_icon: false,
             },
             MenuEntry::Item {
                 cmd: CMD_DISPLAYS_OFF,
                 icon: ICON_MOON,
-                label: s.menu_turn_off,
-                checked: false,
+                label: s.menu_turn_off.to_string(),
+                accent_icon: false,
             },
             MenuEntry::Separator,
-            MenuEntry::Item {
-                cmd: CMD_OPEN_SETTINGS,
-                icon: ICON_SETTINGS,
-                label: s.menu_settings,
-                checked: false,
-            },
-            MenuEntry::Item {
-                cmd: CMD_EXIT,
-                icon: ICON_POWER,
-                label: s.menu_exit,
-                checked: false,
-            },
         ];
+        if let Some(ver) = available_update {
+            entries.push(MenuEntry::Item {
+                cmd: CMD_OPEN_UPDATE,
+                icon: ICON_DOWNLOAD,
+                label: s.menu_update_available(ver),
+                accent_icon: true,
+            });
+        }
+        entries.push(MenuEntry::Item {
+            cmd: CMD_OPEN_SETTINGS,
+            icon: ICON_SETTINGS,
+            label: s.menu_settings.to_string(),
+            accent_icon: false,
+        });
+        entries.push(MenuEntry::Item {
+            cmd: CMD_EXIT,
+            icon: ICON_POWER,
+            label: s.menu_exit.to_string(),
+            accent_icon: false,
+        });
+        st.entries = entries;
         st.hover_idx = None;
         st.pressed_idx = None;
         st.hover_alphas = vec![0.0; st.entries.len()];
@@ -250,7 +266,11 @@ impl FluentContextMenu {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
         let scale = dpi / 96.0;
         let menu_w = if s.locale == Locale::EnUs {
-            MENU_W_EN_DIP
+            if available_update.is_some() {
+                248.0
+            } else {
+                MENU_W_EN_DIP
+            }
         } else {
             MENU_W_ZH_DIP
         };
@@ -443,7 +463,7 @@ fn paint_menu(hwnd: HWND, st: &mut ContextMenuState) {
                     cmd,
                     icon,
                     label,
-                    checked,
+                    accent_icon,
                 } => {
                     let ir = rect_f(PAD_H, y, w - PAD_H * 2.0, ITEM_H);
                     let hov_a = hover_alphas.get(i).copied().unwrap_or(0.0);
@@ -464,7 +484,7 @@ fn paint_menu(hwnd: HWND, st: &mut ContextMenuState) {
                     } else {
                         pal.text_primary
                     };
-                    let icon_col = if *checked { pal.accent } else { fg };
+                    let icon_col = if *accent_icon { pal.accent } else { fg };
                     draw_fluent_icon(
                         rt,
                         dwrite,
@@ -511,7 +531,7 @@ fn mouse_dip(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
 fn fire_item(hwnd: HWND, st: &mut ContextMenuState, cmd: usize) {
     let owner = st.owner_hwnd;
     // Keep foreground lock alive until owner opens Settings/Flyout; owner hides the menu right after.
-    if cmd != CMD_OPEN_SETTINGS && cmd != CMD_OPEN_FLYOUT {
+    if cmd != CMD_OPEN_SETTINGS && cmd != CMD_OPEN_FLYOUT && cmd != CMD_OPEN_UPDATE {
         hide_menu(hwnd, st);
     }
     unsafe {
