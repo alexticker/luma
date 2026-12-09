@@ -3,18 +3,22 @@ use crate::monitor::ddcci::COMMON_INPUTS;
 use crate::monitor::{HdrState, MonitorSnapshot};
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{
-    ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CONTRAST, ICON_LINK, ICON_MONITOR, ICON_MOON,
-    ICON_REFRESH, ICON_SETTINGS, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD,
-    apply_win11_backdrop, draw_fluent_card, draw_fluent_icon, draw_fluent_slider, draw_text,
-    fill_rect, fill_rounded_rect, hit_test, rect_f, stroke_rounded_rect,
+    ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CONTRAST, ICON_LINK, ICON_MOON, ICON_REFRESH,
+    ICON_SETTINGS, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, apply_win11_backdrop,
+    draw_fluent_icon, draw_fluent_slider, draw_text, fill_rect, fill_rounded_rect, hit_test,
+    rect_f, stroke_rounded_rect,
 };
 use std::mem::size_of;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST,
     MONITORINFO, MonitorFromPoint, MonitorFromRect, PAINTSTRUCT, ScreenToClient,
@@ -27,11 +31,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, PostMessageW,
+    GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
     RegisterClassExW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE,
-    WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_core::w;
 
@@ -40,16 +45,129 @@ pub const WM_FLYOUT_SET_CONTRAST: u32 = 0x8000 + 21;
 pub const WM_FLYOUT_SET_INPUT: u32 = 0x8000 + 22;
 pub const WM_FLYOUT_TOGGLE_SDR: u32 = 0x8000 + 23;
 pub const WM_FLYOUT_ACTION: u32 = 0x8000 + 24;
+const WM_FLYOUT_VSYNC: u32 = 0x8000 + 29;
 
 pub const FLYOUT_ACT_TOGGLE_LINK: usize = 1;
 pub const FLYOUT_ACT_REFRESH: usize = 2;
 pub const FLYOUT_ACT_SLEEP_DISPLAYS: usize = 3;
 pub const FLYOUT_ACT_OPEN_SETTINGS: usize = 4;
 
-const TIMER_SLIDE_ANIM: usize = 1;
 const FLYOUT_WIDTH_DIP: f32 = 360.0;
-const PAD: f32 = 14.0;
-const FOOTER_H: f32 = 46.0;
+const PAD_X: f32 = 20.0;
+const PAD_TOP: f32 = 16.0;
+const FOOTER_H: f32 = 44.0;
+
+const OPEN_DURATION_SECS: f32 = 0.29;
+const OPEN_FADE_SECS: f32 = 0.11;
+const CLOSE_DURATION_SECS: f32 = 0.135;
+
+/// Solves Twinkle Tray's exact signature easing curve: `cubic-bezier(0.075, 0.82, 0.165, 1.0)`.
+fn cubic_bezier_ease_out(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    const X1: f32 = 0.075;
+    const Y1: f32 = 0.82;
+    const X2: f32 = 0.165;
+    const Y2: f32 = 1.0;
+
+    let sample_x = |u: f32| -> f32 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * X1 + 3.0 * inv * u * u * X2 + u * u * u
+    };
+    let sample_dx = |u: f32| -> f32 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * X1 + 6.0 * inv * u * (X2 - X1) + 3.0 * u * u * (1.0 - X2)
+    };
+    let sample_y = |u: f32| -> f32 {
+        let inv = 1.0 - u;
+        3.0 * inv * inv * u * Y1 + 3.0 * inv * u * u * Y2 + u * u * u
+    };
+
+    let mut u = x;
+    for _ in 0..6 {
+        let err = sample_x(u) - x;
+        let dx = sample_dx(u);
+        if dx.abs() < 1e-5 {
+            break;
+        }
+        u = (u - err / dx).clamp(0.0, 1.0);
+    }
+    sample_y(u).clamp(0.0, 1.0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnimMode {
+    Idle,
+    Opening,
+    Closing,
+}
+
+/// Dedicated DWM VSync frame pacer locked 1:1 to the monitor's native refresh rate (e.g. 160 Hz).
+/// Parks completely idle on a channel when no animation is active (0.00% idle CPU).
+struct VsyncDriver {
+    active: Arc<AtomicBool>,
+    tx: mpsc::Sender<bool>,
+}
+
+impl VsyncDriver {
+    fn spawn(hwnd: HWND) -> Self {
+        let active = Arc::new(AtomicBool::new(false));
+        let active_bg = Arc::clone(&active);
+        let (tx, rx) = mpsc::channel::<bool>();
+        let hwnd_raw = hwnd.0 as isize;
+
+        let _ = thread::Builder::new()
+            .name("luma-flyout-vsync".to_string())
+            .spawn(move || {
+                while let Ok(run) = rx.recv() {
+                    if !run {
+                        continue;
+                    }
+                    while active_bg.load(Ordering::Acquire) {
+                        unsafe {
+                            if DwmFlush().is_err() {
+                                thread::sleep(Duration::from_millis(6));
+                            }
+                        }
+                        if !active_bg.load(Ordering::Acquire) {
+                            break;
+                        }
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd_raw as *mut _)),
+                                WM_FLYOUT_VSYNC,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                }
+            });
+
+        Self { active, tx }
+    }
+
+    fn start(&self) {
+        if !self.active.swap(true, Ordering::AcqRel) {
+            let _ = self.tx.send(true);
+        }
+    }
+
+    fn stop(&self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for VsyncDriver {
+    fn drop(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum HitRegion {
@@ -92,12 +210,19 @@ struct FlyoutState {
     drag: Option<DragState>,
     hit_boxes: Vec<LayoutBox>,
     slider_tracks: Vec<(usize, bool, f32, f32)>,
-    card_rects: Vec<(usize, D2D_RECT_F)>,
-    anim_step: u32,
-    anim_x: i32,
-    anim_target_y: i32,
-    anim_start_y: i32,
+    row_rects: Vec<(usize, D2D_RECT_F)>,
     tracking_mouse: bool,
+    // 160Hz VSync animation state
+    vsync: Option<VsyncDriver>,
+    anim_mode: AnimMode,
+    anim_started: Instant,
+    anim_x: i32,
+    anim_from_y: f32,
+    anim_to_y: f32,
+    anim_cur_y: f32,
+    anim_from_alpha: f32,
+    anim_cur_alpha: f32,
+    anim_scale: f32,
 }
 
 pub struct FlyoutWindow {
@@ -142,17 +267,23 @@ impl FlyoutWindow {
             drag: None,
             hit_boxes: Vec::new(),
             slider_tracks: Vec::new(),
-            card_rects: Vec::new(),
-            anim_step: 0,
-            anim_x: 0,
-            anim_target_y: 0,
-            anim_start_y: 0,
+            row_rects: Vec::new(),
             tracking_mouse: false,
+            vsync: None,
+            anim_mode: AnimMode::Idle,
+            anim_started: Instant::now(),
+            anim_x: 0,
+            anim_from_y: 0.0,
+            anim_to_y: 0.0,
+            anim_cur_y: 0.0,
+            anim_from_alpha: 0.0,
+            anim_cur_alpha: 0.0,
+            anim_scale: 1.0,
         }));
 
         let hwnd = unsafe {
             CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                 class_name,
                 w!("Luma"),
                 WS_POPUP,
@@ -168,12 +299,18 @@ impl FlyoutWindow {
             .ok()?
         };
 
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            (*state).vsync = Some(VsyncDriver::spawn(hwnd));
+        }
+
         apply_win11_backdrop(hwnd, palette.is_dark, true);
         Some(Self { hwnd, state })
     }
 
     pub fn is_visible(&self) -> bool {
-        unsafe { (*self.state).visible }
+        let st = unsafe { &*self.state };
+        st.visible && st.anim_mode != AnimMode::Closing
     }
 
     pub fn was_just_hidden(&self) -> bool {
@@ -200,7 +337,7 @@ impl FlyoutWindow {
         if theme_changed {
             apply_win11_backdrop(self.hwnd, palette.is_dark, true);
         }
-        if st.visible {
+        if st.visible && st.anim_mode == AnimMode::Idle {
             self.reposition_only();
             unsafe {
                 let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -211,20 +348,37 @@ impl FlyoutWindow {
     pub fn show_near(&mut self, anchor: Option<RECT>) {
         let st = unsafe { &mut *self.state };
         let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(self.hwnd, st, anchor);
-        let slide_offset = (14.0 * scale).round() as i32;
+        let slide_offset = (42.0 * scale).round();
+
+        let (start_y, start_alpha) = if st.visible && st.anim_mode == AnimMode::Closing {
+            (st.anim_cur_y, st.anim_cur_alpha)
+        } else {
+            (target_y as f32 + slide_offset, 0.0)
+        };
 
         st.visible = true;
+        st.anim_mode = AnimMode::Opening;
+        st.anim_started = Instant::now();
         st.anim_x = x;
-        st.anim_target_y = target_y;
-        st.anim_start_y = target_y + slide_offset;
-        st.anim_step = 0;
+        st.anim_from_y = start_y;
+        st.anim_to_y = target_y as f32;
+        st.anim_cur_y = start_y;
+        st.anim_from_alpha = start_alpha;
+        st.anim_cur_alpha = start_alpha;
+        st.anim_scale = scale;
 
         unsafe {
+            let _ = SetLayeredWindowAttributes(
+                self.hwnd,
+                COLORREF(0),
+                (start_alpha.round() as u8).max(1),
+                LWA_ALPHA,
+            );
             let _ = SetWindowPos(
                 self.hwnd,
                 Some(HWND_TOPMOST),
                 x,
-                st.anim_start_y,
+                start_y.round() as i32,
                 px_w,
                 px_h,
                 SWP_SHOWWINDOW,
@@ -232,30 +386,24 @@ impl FlyoutWindow {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
             let _ = InvalidateRect(Some(self.hwnd), None, false);
-            SetTimer(Some(self.hwnd), TIMER_SLIDE_ANIM, 12, None);
+        }
+        if let Some(ref vs) = st.vsync {
+            vs.start();
         }
     }
 
     pub fn hide(&mut self) {
         let st = unsafe { &mut *self.state };
-        if !st.visible {
-            return;
-        }
-        st.visible = false;
-        st.drag = None;
-        st.hover_region = None;
-        st.last_hidden_at = Instant::now();
-        st.canvas.release_bitmap();
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), TIMER_SLIDE_ANIM);
-            let _ = ReleaseCapture();
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
+        hide_immediate(self.hwnd, st);
     }
 
     fn reposition_only(&self) {
-        let st = unsafe { &*self.state };
-        let (x, target_y, px_w, px_h, _) = compute_flyout_placement(self.hwnd, st, None);
+        let st = unsafe { &mut *self.state };
+        let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(self.hwnd, st, None);
+        st.anim_x = x;
+        st.anim_to_y = target_y as f32;
+        st.anim_cur_y = target_y as f32;
+        st.anim_scale = scale;
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -273,6 +421,11 @@ impl FlyoutWindow {
 impl Drop for FlyoutWindow {
     fn drop(&mut self) {
         unsafe {
+            if !self.state.is_null() {
+                if let Some(ref vs) = (*self.state).vsync {
+                    vs.stop();
+                }
+            }
             let _ = DestroyWindow(self.hwnd);
             if !self.state.is_null() {
                 drop(Box::from_raw(self.state));
@@ -281,25 +434,145 @@ impl Drop for FlyoutWindow {
     }
 }
 
-fn compute_flyout_height_dip(st: &FlyoutState) -> f32 {
-    let mut h = PAD; // top padding
-    if st.monitors.is_empty() {
-        h += 76.0 + PAD;
-    } else {
-        for (i, m) in st.monitors.iter().enumerate() {
-            let mut card_h = 84.0;
-            if st.show_contrast && m.contrast.is_some() {
-                card_h += 36.0;
-            }
-            if st.show_input_source && m.input_source.is_some() {
-                card_h += 38.0;
-            }
-            h += card_h;
-            if i + 1 < st.monitors.len() {
-                h += 8.0;
+fn begin_close_anim(_hwnd: HWND, st: &mut FlyoutState) {
+    if !st.visible || st.anim_mode == AnimMode::Closing {
+        return;
+    }
+    st.drag = None;
+    st.hover_region = None;
+    st.last_hidden_at = Instant::now();
+    st.anim_mode = AnimMode::Closing;
+    st.anim_started = Instant::now();
+    st.anim_from_y = st.anim_cur_y;
+    st.anim_to_y = st.anim_cur_y + (20.0 * st.anim_scale);
+    st.anim_from_alpha = st.anim_cur_alpha.max(1.0);
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    if let Some(ref vs) = st.vsync {
+        vs.start();
+    }
+}
+
+fn hide_immediate(hwnd: HWND, st: &mut FlyoutState) {
+    if !st.visible && st.anim_mode == AnimMode::Idle {
+        return;
+    }
+    if let Some(ref vs) = st.vsync {
+        vs.stop();
+    }
+    st.visible = false;
+    st.anim_mode = AnimMode::Idle;
+    st.drag = None;
+    st.hover_region = None;
+    st.last_hidden_at = Instant::now();
+    st.canvas.release_bitmap();
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+fn step_vsync_animation(hwnd: HWND, st: &mut FlyoutState) {
+    let elapsed = st.anim_started.elapsed().as_secs_f32();
+    match st.anim_mode {
+        AnimMode::Idle => {
+            if let Some(ref vs) = st.vsync {
+                vs.stop();
             }
         }
-        h += PAD;
+        AnimMode::Opening => {
+            let t_pos = (elapsed / OPEN_DURATION_SECS).clamp(0.0, 1.0);
+            let ease_pos = cubic_bezier_ease_out(t_pos);
+            let cur_y = st.anim_from_y + (st.anim_to_y - st.anim_from_y) * ease_pos;
+
+            let t_alpha = (elapsed / OPEN_FADE_SECS).clamp(0.0, 1.0);
+            let ease_alpha = 1.0 - (1.0 - t_alpha) * (1.0 - t_alpha);
+            let cur_alpha = st.anim_from_alpha + (255.0 - st.anim_from_alpha) * ease_alpha;
+
+            st.anim_cur_y = cur_y;
+            st.anim_cur_alpha = cur_alpha;
+
+            unsafe {
+                let _ = SetLayeredWindowAttributes(
+                    hwnd,
+                    COLORREF(0),
+                    (cur_alpha.round() as u8).max(1),
+                    LWA_ALPHA,
+                );
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    st.anim_x,
+                    cur_y.round() as i32,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+
+            if t_pos >= 1.0 {
+                st.anim_mode = AnimMode::Idle;
+                st.anim_cur_y = st.anim_to_y;
+                st.anim_cur_alpha = 255.0;
+                if let Some(ref vs) = st.vsync {
+                    vs.stop();
+                }
+            }
+        }
+        AnimMode::Closing => {
+            let t = (elapsed / CLOSE_DURATION_SECS).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - t).powi(3);
+            let cur_y = st.anim_from_y + (st.anim_to_y - st.anim_from_y) * ease;
+            let cur_alpha = st.anim_from_alpha * (1.0 - ease);
+
+            st.anim_cur_y = cur_y;
+            st.anim_cur_alpha = cur_alpha;
+
+            if t >= 1.0 || cur_alpha <= 1.0 {
+                hide_immediate(hwnd, st);
+            } else {
+                unsafe {
+                    let _ = SetLayeredWindowAttributes(
+                        hwnd,
+                        COLORREF(0),
+                        cur_alpha.round() as u8,
+                        LWA_ALPHA,
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        st.anim_x,
+                        cur_y.round() as i32,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn compute_flyout_height_dip(st: &FlyoutState) -> f32 {
+    let mut h = PAD_TOP;
+    if st.monitors.is_empty() {
+        h += 64.0 + PAD_TOP;
+    } else {
+        for (i, m) in st.monitors.iter().enumerate() {
+            let mut row_h = 66.0;
+            if st.show_contrast && m.contrast.is_some() {
+                row_h += 34.0;
+            }
+            if st.show_input_source && m.input_source.is_some() {
+                row_h += 36.0;
+            }
+            h += row_h;
+            if i + 1 < st.monitors.len() {
+                h += 14.0;
+            }
+        }
+        h += 14.0;
     }
     h += FOOTER_H;
     h.min(620.0)
@@ -336,9 +609,6 @@ fn compute_flyout_placement(
     let px_h = (dip_h * scale).round() as i32;
     let margin = (12.0 * scale).round() as i32;
 
-    // If the tray icon is pinned directly on the taskbar, center above the icon;
-    // if it is inside the floating Windows 11 tray overflow popup, dock cleanly
-    // to the bottom-right corner above the taskbar (identical to Quick Settings / Twinkle Tray).
     let overflow_threshold = (24.0 * scale).round() as i32;
     let desired_x = if let Some(rc) = valid_anchor {
         let in_overflow = rc.bottom < (work.bottom - overflow_threshold)
@@ -385,28 +655,27 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
 
     let mut hit_boxes = Vec::new();
     let mut slider_tracks = Vec::new();
-    let mut card_rects = Vec::new();
+    let mut row_rects = Vec::new();
 
     st.canvas.render(hdc, px_w, px_h, dpi, |rt, dwrite, _stroke, w, h| {
-        // 1. Native Win11 Quick-Settings Acrylic surface + subtle bottom footer strip
+        // Pure transparent Acrylic canvas — NO smothering gray box, NO nested borders!
         let body_h = (h - FOOTER_H).max(1.0);
-        fill_rect(rt, rect_f(0.0, 0.0, w, body_h), pal.surface_tint);
-        fill_rect(rt, rect_f(0.0, body_h, w, FOOTER_H), pal.footer_bg);
-        fill_rect(rt, rect_f(0.0, body_h, w, 1.0), pal.divider);
 
-        // 2. Monitor Cards (authentic Win11 Quick Settings slider card layout)
-        let mut y = PAD;
-        let card_w = w - PAD * 2.0;
+        // Subtle Win11 Quick Settings bottom footer strip
+        fill_rect(rt, rect_f(0.0, body_h, w, FOOTER_H), pal.footer_bg);
+        fill_rect(rt, rect_f(0.0, body_h, w, 1.0), pal.footer_edge);
+
+        let inner_l = PAD_X;
+        let inner_r = w - PAD_X;
+        let mut y = PAD_TOP;
 
         if monitors.is_empty() {
-            let empty_r = rect_f(PAD, y, card_w, 72.0);
-            draw_fluent_card(rt, empty_r, 8.0, false, &pal);
             draw_text(
                 rt,
                 dwrite,
-                "未检测到可调节的显示器，点击右下角刷新",
-                empty_r,
-                13.0,
+                "未检测到显示器",
+                rect_f(inner_l, y, inner_r - inner_l, 56.0),
+                13.5,
                 WEIGHT_NORMAL,
                 pal.text_secondary,
                 DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -415,94 +684,63 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             for (idx, mon) in monitors.iter().enumerate() {
                 let has_contrast = show_contrast && mon.contrast.is_some();
                 let has_input = show_input && mon.input_source.is_some();
-                let mut card_h = 84.0f32;
+                let mut row_h = 66.0f32;
                 if has_contrast {
-                    card_h += 36.0;
+                    row_h += 34.0;
                 }
                 if has_input {
-                    card_h += 38.0;
+                    row_h += 36.0;
                 }
+                let row_rect = rect_f(0.0, y, w, row_h);
+                row_rects.push((idx, row_rect));
 
-                let card_r = rect_f(PAD, y, card_w, card_h);
-                card_rects.push((idx, card_r));
-                draw_fluent_card(rt, card_r, 8.0, false, &pal);
-
-                let inner_l = card_r.left + 14.0;
-                let inner_r = card_r.right - 14.0;
-                let row1_y = card_r.top + 10.0;
-
-                // Monitor icon + real EDID model name
-                draw_fluent_icon(
-                    rt,
-                    dwrite,
-                    ICON_MONITOR,
-                    rect_f(inner_l, row1_y + 1.0, 18.0, 20.0),
-                    13.5,
-                    pal.text_secondary,
-                );
-                let title_text = if mon.is_primary && monitors.len() > 1 {
-                    format!("{} · 主屏", mon.display_name)
-                } else {
-                    mon.display_name.clone()
-                };
+                // Header line: clean display name + clickable HDR badge ONLY when HDR is active
+                let is_hdr = mon.hdr_state == HdrState::Active;
                 draw_text(
                     rt,
                     dwrite,
-                    &title_text,
-                    rect_f(inner_l + 24.0, row1_y, card_w - 120.0, 22.0),
-                    13.5,
+                    &mon.display_name,
+                    rect_f(inner_l, y, inner_r - inner_l - if is_hdr { 72.0 } else { 0.0 }, 22.0),
+                    14.0,
                     WEIGHT_SEMIBOLD,
                     pal.text_primary,
                     ALIGN_LEFT,
                 );
 
-                // Right-aligned Fluent badge (clickable HDR·SDR mode toggle when HDR is active)
-                let is_hdr = mon.hdr_state == HdrState::Active;
-                let badge_text = mon.backend_badge();
-                let badge_w = if is_hdr { 68.0 } else { 52.0 };
-                let badge_r = rect_f(inner_r - badge_w, row1_y + 1.0, badge_w, 20.0);
-                fill_rounded_rect(
-                    rt,
-                    badge_r,
-                    4.0,
-                    if is_hdr {
-                        pal.hdr_badge_bg
-                    } else {
-                        pal.control_recessed
-                    },
-                );
-                if is_hdr && hover == Some(HitRegion::HdrBadge(idx)) {
-                    stroke_rounded_rect(rt, badge_r, 4.0, 1.0, pal.hdr_badge_text);
-                }
-                draw_text(
-                    rt,
-                    dwrite,
-                    badge_text,
-                    badge_r,
-                    10.5,
-                    WEIGHT_MEDIUM,
-                    if is_hdr {
-                        pal.hdr_badge_text
-                    } else {
-                        pal.text_muted
-                    },
-                    DWRITE_TEXT_ALIGNMENT_CENTER,
-                );
-                if is_hdr && mon.sdr_level.is_some() {
-                    hit_boxes.push(LayoutBox {
-                        rect: badge_r,
-                        region: HitRegion::HdrBadge(idx),
-                    });
+                if is_hdr {
+                    let badge_text = if mon.using_sdr { "HDR · SDR" } else { "HDR" };
+                    let badge_w = if mon.using_sdr { 66.0 } else { 42.0 };
+                    let badge_r = rect_f(inner_r - badge_w, y + 1.0, badge_w, 20.0);
+                    fill_rounded_rect(rt, badge_r, 4.0, pal.hdr_badge_bg);
+                    if hover == Some(HitRegion::HdrBadge(idx)) {
+                        stroke_rounded_rect(rt, badge_r, 4.0, 1.0, pal.hdr_badge_text);
+                    }
+                    draw_text(
+                        rt,
+                        dwrite,
+                        badge_text,
+                        badge_r,
+                        10.5,
+                        WEIGHT_MEDIUM,
+                        pal.hdr_badge_text,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                    );
+                    if mon.sdr_level.is_some() {
+                        hit_boxes.push(LayoutBox {
+                            rect: badge_r,
+                            region: HitRegion::HdrBadge(idx),
+                        });
+                    }
                 }
 
-                // Row 2: Brightness Segoe Fluent Icon + Win11 Slider + Tabular Percentage
-                let sl_y = card_r.top + 42.0;
+                // Slider row: Fluent Sun icon + WinUI 3 Slider + tabular percentage
+                let sl_y = y + 30.0;
                 let sl_h = 32.0;
                 draw_fluent_icon(
                     rt,
                     dwrite,
                     ICON_BRIGHTNESS,
-                    rect_f(inner_l - 2.0, sl_y, 24.0, sl_h),
+                    rect_f(inner_l - 4.0, sl_y, 24.0, sl_h),
                     16.5,
                     if mon.using_sdr {
                         pal.hdr_badge_text
@@ -551,28 +789,27 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                     &format!("{}%", mon.brightness),
                     rect_f(inner_r - 40.0, sl_y, 40.0, sl_h),
                     14.0,
-                    WEIGHT_SEMIBOLD,
+                    WEIGHT_NORMAL,
                     pal.text_primary,
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 );
 
-                // Optional Row 3: Contrast Slider
-                let mut extra_y = card_r.top + 82.0;
+                // Optional Contrast slider
+                let mut extra_y = y + 66.0;
                 if let Some(c_val) = mon.contrast.filter(|_| has_contrast) {
-                    fill_rect(rt, rect_f(inner_l, extra_y - 3.0, inner_r - inner_l, 1.0), pal.divider);
                     draw_fluent_icon(
                         rt,
                         dwrite,
                         ICON_CONTRAST,
-                        rect_f(inner_l - 2.0, extra_y + 2.0, 24.0, 28.0),
+                        rect_f(inner_l - 4.0, extra_y, 24.0, 28.0),
                         15.0,
                         pal.text_secondary,
                     );
                     let c_track = D2D_RECT_F {
                         left: track_l,
-                        top: extra_y + 2.0,
+                        top: extra_y,
                         right: track_r,
-                        bottom: extra_y + 30.0,
+                        bottom: extra_y + 28.0,
                     };
                     draw_fluent_slider(
                         rt,
@@ -586,9 +823,9 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                     hit_boxes.push(LayoutBox {
                         rect: D2D_RECT_F {
                             left: track_l - 8.0,
-                            top: extra_y + 2.0,
+                            top: extra_y,
                             right: track_r + 8.0,
-                            bottom: extra_y + 30.0,
+                            bottom: extra_y + 28.0,
                         },
                         region: HitRegion::ContrastSlider(idx),
                     });
@@ -597,169 +834,163 @@ fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
                         rt,
                         dwrite,
                         &format!("{}%", c_val),
-                        rect_f(inner_r - 40.0, extra_y + 2.0, 40.0, 28.0),
+                        rect_f(inner_r - 40.0, extra_y, 40.0, 28.0),
                         12.5,
                         WEIGHT_NORMAL,
                         pal.text_secondary,
                         DWRITE_TEXT_ALIGNMENT_TRAILING,
                     );
-                    extra_y += 36.0;
+                    extra_y += 34.0;
                 }
 
-                // Optional Row 4: Input Source Segmented Switcher
+                // Optional Input Source switcher
                 if let Some(cur_in) = mon.input_source.filter(|_| has_input) {
-                    fill_rect(rt, rect_f(inner_l, extra_y - 3.0, inner_r - inner_l, 1.0), pal.divider);
-                    let seg_w = inner_r - inner_l;
-                    let seg_r = rect_f(inner_l, extra_y + 4.0, seg_w, 26.0);
-                    fill_rounded_rect(rt, seg_r, 5.0, pal.control_recessed);
-                    let count = 5usize;
-                    let pill_w = (seg_w - 6.0) / count as f32;
-                    for (pi, &(code, label)) in COMMON_INPUTS.iter().take(count).enumerate() {
-                        let pr = rect_f(inner_l + 3.0 + pi as f32 * pill_w, extra_y + 6.0, pill_w - 2.0, 22.0);
-                        let active = (cur_in & 0xFF) == code;
-                        let hov = hover == Some(HitRegion::InputPill(idx, code));
-                        if active {
-                            fill_rounded_rect(rt, pr, 4.0, pal.pill_active_bg);
-                        } else if hov {
-                            fill_rounded_rect(rt, pr, 4.0, pal.subtle_hover);
+                    let pill_w = 56.0;
+                    let gap = 6.0;
+                    let mut px = inner_l;
+                    for &(code, label) in COMMON_INPUTS.iter().take(5) {
+                        if px + pill_w > inner_r + 1.0 {
+                            break;
                         }
+                        let pr = rect_f(px, extra_y + 4.0, pill_w, 24.0);
+                        let active = cur_in == code;
+                        let hov = hover == Some(HitRegion::InputPill(idx, code));
+                        let bg = if active {
+                            pal.accent
+                        } else if hov {
+                            pal.subtle_hover
+                        } else {
+                            pal.control_recessed
+                        };
+                        fill_rounded_rect(rt, pr, 4.0, bg);
                         draw_text(
                             rt,
                             dwrite,
                             label,
                             pr,
-                            11.0,
-                            if active { WEIGHT_SEMIBOLD } else { WEIGHT_NORMAL },
-                            if active { pal.pill_active_text } else { pal.text_secondary },
+                            11.5,
+                            if active { WEIGHT_MEDIUM } else { WEIGHT_NORMAL },
+                            if active {
+                                pal.accent_text
+                            } else {
+                                pal.text_secondary
+                            },
                             DWRITE_TEXT_ALIGNMENT_CENTER,
                         );
                         hit_boxes.push(LayoutBox {
                             rect: pr,
                             region: HitRegion::InputPill(idx, code),
                         });
+                        px += pill_w + gap;
                     }
                 }
 
-                y += card_h + 8.0;
+                y += row_h + 14.0;
             }
         }
 
-        // 3. Win11 Quick Settings Signature Bottom Footer Strip
-        let fy = body_h;
-        let status_label = match hover {
-            Some(HitRegion::FooterSettings) => "打开 Luma 设置".to_string(),
-            Some(HitRegion::FooterSleep) => "关闭显示器屏幕".to_string(),
-            Some(HitRegion::FooterRefresh) => "重新扫描显示器".to_string(),
-            Some(HitRegion::FooterLink) => {
-                if linked {
-                    "取消多屏联动".to_string()
-                } else {
-                    "开启多屏亮度联动".to_string()
-                }
-            }
-            Some(HitRegion::HdrBadge(_)) => "点击切换 HDR · SDR / DDC 模式".to_string(),
-            _ => {
-                if linked {
-                    format!("Luma · 已联动 {} 台显示器", monitors.len())
-                } else {
-                    "Luma".to_string()
-                }
-            }
-        };
-
-        draw_fluent_icon(
-            rt,
-            dwrite,
-            ICON_BRIGHTNESS,
-            rect_f(PAD, fy, 20.0, FOOTER_H),
-            14.0,
-            pal.sun_glow,
-        );
-        draw_text(
-            rt,
-            dwrite,
-            &status_label,
-            rect_f(PAD + 24.0, fy, 175.0, FOOTER_H),
-            12.0,
-            WEIGHT_MEDIUM,
-            pal.text_secondary,
-            ALIGN_LEFT,
-        );
-
-        // Right-aligned Segoe Fluent Icon subtle buttons
-        let bw = 34.0;
-        let bh = 32.0;
-        let by = fy + (FOOTER_H - bh) * 0.5;
-        let mut bx = w - PAD - bw;
+        // Bottom Footer Bar (quiet Win11 Quick Settings action strip)
+        let foot_cy = body_h + (FOOTER_H - 32.0) * 0.5;
+        let btn_sz = 32.0;
+        let btn_gap = 4.0;
+        let mut bx = w - PAD_X - btn_sz;
 
         // Settings
-        let r_set = rect_f(bx, by, bw, bh);
+        let set_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
         if hover == Some(HitRegion::FooterSettings) {
-            fill_rounded_rect(rt, r_set, 5.0, pal.subtle_hover);
+            fill_rounded_rect(rt, set_r, 4.0, pal.subtle_hover);
         }
-        draw_fluent_icon(rt, dwrite, ICON_SETTINGS, r_set, 15.0, pal.text_primary);
+        draw_fluent_icon(rt, dwrite, ICON_SETTINGS, set_r, 15.0, pal.text_primary);
         hit_boxes.push(LayoutBox {
-            rect: r_set,
+            rect: set_r,
             region: HitRegion::FooterSettings,
         });
-        bx -= bw + 4.0;
+        bx -= btn_sz + btn_gap;
 
         // Sleep displays
         if show_sleep {
-            let r_slp = rect_f(bx, by, bw, bh);
+            let slp_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
             if hover == Some(HitRegion::FooterSleep) {
-                fill_rounded_rect(rt, r_slp, 5.0, pal.subtle_hover);
+                fill_rounded_rect(rt, slp_r, 4.0, pal.subtle_hover);
             }
-            draw_fluent_icon(rt, dwrite, ICON_MOON, r_slp, 15.0, pal.text_primary);
+            draw_fluent_icon(rt, dwrite, ICON_MOON, slp_r, 14.5, pal.text_primary);
             hit_boxes.push(LayoutBox {
-                rect: r_slp,
+                rect: slp_r,
                 region: HitRegion::FooterSleep,
             });
-            bx -= bw + 4.0;
+            bx -= btn_sz + btn_gap;
         }
 
-        // Refresh
-        let r_ref = rect_f(bx, by, bw, bh);
+        // Refresh displays
+        let ref_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
         if hover == Some(HitRegion::FooterRefresh) {
-            fill_rounded_rect(rt, r_ref, 5.0, pal.subtle_hover);
+            fill_rounded_rect(rt, ref_r, 4.0, pal.subtle_hover);
         }
-        draw_fluent_icon(rt, dwrite, ICON_REFRESH, r_ref, 14.5, pal.text_primary);
+        draw_fluent_icon(rt, dwrite, ICON_REFRESH, ref_r, 14.5, pal.text_primary);
         hit_boxes.push(LayoutBox {
-            rect: r_ref,
+            rect: ref_r,
             region: HitRegion::FooterRefresh,
         });
-        bx -= bw + 4.0;
+        bx -= btn_sz + btn_gap;
 
-        // Link sliders toggle
-        if monitors.len() >= 2 || linked {
-            let r_lnk = rect_f(bx, by, bw, bh);
-            if linked {
-                fill_rounded_rect(rt, r_lnk, 5.0, pal.pill_active_bg);
+        // Multi-monitor link (only when >1 display)
+        if monitors.len() > 1 {
+            let link_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
+            let bg = if linked {
+                Some(pal.accent)
             } else if hover == Some(HitRegion::FooterLink) {
-                fill_rounded_rect(rt, r_lnk, 5.0, pal.subtle_hover);
+                Some(pal.subtle_hover)
+            } else {
+                None
+            };
+            if let Some(c) = bg {
+                fill_rounded_rect(rt, link_r, 4.0, c);
             }
             draw_fluent_icon(
                 rt,
                 dwrite,
                 ICON_LINK,
-                r_lnk,
+                link_r,
                 14.5,
                 if linked {
-                    pal.pill_active_text
+                    pal.accent_text
                 } else {
                     pal.text_primary
                 },
             );
             hit_boxes.push(LayoutBox {
-                rect: r_lnk,
+                rect: link_r,
                 region: HitRegion::FooterLink,
             });
+        }
+
+        // Left side of footer: silent unless hovering a button (shows quiet action label)
+        let status_label = match hover {
+            Some(HitRegion::FooterSettings) => Some("设置"),
+            Some(HitRegion::FooterSleep) => Some("关闭显示器"),
+            Some(HitRegion::FooterRefresh) => Some("刷新显示器"),
+            Some(HitRegion::FooterLink) => {
+                Some(if linked { "取消多屏联动" } else { "多屏亮度联动" })
+            }
+            _ => None,
+        };
+        if let Some(label) = status_label {
+            draw_text(
+                rt,
+                dwrite,
+                label,
+                rect_f(PAD_X, body_h, 160.0, FOOTER_H),
+                12.0,
+                WEIGHT_NORMAL,
+                pal.text_secondary,
+                ALIGN_LEFT,
+            );
         }
     });
 
     st.hit_boxes = hit_boxes;
     st.slider_tracks = slider_tracks;
-    st.card_rects = card_rects;
+    st.row_rects = row_rects;
 
     unsafe {
         let _ = EndPaint(hwnd, &ps);
@@ -813,57 +1044,20 @@ unsafe extern "system" fn flyout_wnd_proc(
             paint_flyout(hwnd, st);
             LRESULT(0)
         }
-        WM_TIMER => {
-            if wparam.0 == TIMER_SLIDE_ANIM {
-                st.anim_step += 1;
-                let total = 8u32;
-                let t = (st.anim_step as f32 / total as f32).clamp(0.0, 1.0);
-                let ease = 1.0 - (1.0 - t).powi(3);
-                let cur_y = st.anim_start_y
-                    + ((st.anim_target_y - st.anim_start_y) as f32 * ease).round() as i32;
-                unsafe {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        st.anim_x,
-                        cur_y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-                if st.anim_step >= total {
-                    unsafe {
-                        let _ = KillTimer(Some(hwnd), TIMER_SLIDE_ANIM);
-                    }
-                }
-            }
+        WM_FLYOUT_VSYNC => {
+            step_vsync_animation(hwnd, st);
             LRESULT(0)
         }
         WM_ACTIVATE => {
             let state_code = (wparam.0 & 0xFFFF) as u32;
-            if state_code == WA_INACTIVE && st.visible {
-                st.visible = false;
-                st.drag = None;
-                st.hover_region = None;
-                st.last_hidden_at = Instant::now();
-                st.canvas.release_bitmap();
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), TIMER_SLIDE_ANIM);
-                    let _ = ReleaseCapture();
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
+            if state_code == WA_INACTIVE && st.visible && st.anim_mode != AnimMode::Closing {
+                begin_close_anim(hwnd, st);
             }
             LRESULT(0)
         }
         WM_KEYDOWN => {
             if wparam.0 as u16 == VK_ESCAPE.0 && st.visible {
-                st.visible = false;
-                st.last_hidden_at = Instant::now();
-                st.canvas.release_bitmap();
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_HIDE);
-                }
+                begin_close_anim(hwnd, st);
             }
             LRESULT(0)
         }
@@ -1023,17 +1217,10 @@ unsafe extern "system" fn flyout_wnd_proc(
                     send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_REFRESH, 0);
                 }
                 Some(HitRegion::FooterSleep) => {
-                    st.visible = false;
-                    st.last_hidden_at = Instant::now();
-                    st.canvas.release_bitmap();
-                    unsafe {
-                        let _ = ShowWindow(hwnd, SW_HIDE);
-                    }
+                    hide_immediate(hwnd, st);
                     send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_SLEEP_DISPLAYS, 0);
                 }
                 Some(HitRegion::FooterSettings) => {
-                    // Keep flyout briefly in foreground while host opens & foregrounds Settings,
-                    // then host hides flyout so Windows preserves our foreground lock!
                     send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_OPEN_SETTINGS, 0);
                 }
                 None => {}
@@ -1065,7 +1252,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                 let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
                 let (mx, my) = (pt.x as f32 / (dpi / 96.0), pt.y as f32 / (dpi / 96.0));
                 let target_idx = st
-                    .card_rects
+                    .row_rects
                     .iter()
                     .find(|(_, r)| hit_test(*r, mx, my))
                     .map(|(i, _)| *i)

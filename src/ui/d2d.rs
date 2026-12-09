@@ -16,13 +16,14 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
-    IDWriteFactory, IDWriteTextFormat,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dwm::{
-    DWM_SYSTEMBACKDROP_TYPE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWM_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMWA_CAPTION_COLOR,
+    DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -42,27 +43,31 @@ pub const ICON_ADD: &str = "\u{E710}";
 pub const ICON_SETTINGS: &str = "\u{E713}";
 pub const ICON_LINK: &str = "\u{E71B}";
 pub const ICON_REFRESH: &str = "\u{E72C}";
+pub const ICON_SPARKLE: &str = "\u{E734}";
 pub const ICON_MINUS: &str = "\u{E738}";
 pub const ICON_DELETE: &str = "\u{E74D}";
 pub const ICON_KEYBOARD: &str = "\u{E765}";
 pub const ICON_COLOR: &str = "\u{E790}";
 pub const ICON_CONTRAST: &str = "\u{E793}";
+pub const ICON_POWER: &str = "\u{E7E8}";
 pub const ICON_MONITOR: &str = "\u{E7F4}";
 pub const ICON_CLOCK: &str = "\u{E823}";
-pub const ICON_INFO: &str = "\u{E946}";
-pub const ICON_POWER: &str = "\u{E7E8}";
-pub const ICON_MOUSE: &str = "\u{E962}";
-pub const ICON_SPARKLE: &str = "\u{E734}";
-pub const ICON_LIGHTNING: &str = "\u{E945}";
-pub const ICON_SLIDERS: &str = "\u{E9E9}";
 pub const ICON_INPUT: &str = "\u{E839}";
+pub const ICON_CHROME_CLOSE: &str = "\u{E8BB}";
+pub const ICON_CHROME_MINIMIZE: &str = "\u{E921}";
+pub const ICON_CHROME_MAXIMIZE: &str = "\u{E922}";
+pub const ICON_CHROME_RESTORE: &str = "\u{E923}";
+pub const ICON_LIGHTNING: &str = "\u{E945}";
+pub const ICON_MOUSE: &str = "\u{E962}";
+pub const ICON_SLIDERS: &str = "\u{E9E9}";
 
 pub const WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
 pub const WEIGHT_MEDIUM: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_MEDIUM;
 pub const WEIGHT_SEMIBOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 pub const ALIGN_LEFT: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 
-/// Applies native Windows 11 rounded corners, dark/light chrome, and Acrylic (`acrylic=true`) or Mica (`acrylic=false`).
+/// Applies native Windows 11 rounded corners, dark/light DWM chrome, and Acrylic (`acrylic=true`)
+/// or Mica (`acrylic=false`), extending the glass sheet across the full client frame.
 pub fn apply_win11_backdrop(hwnd: HWND, is_dark: bool, acrylic: bool) {
     unsafe {
         let dark_val = BOOL::from(is_dark);
@@ -90,6 +95,16 @@ pub fn apply_win11_backdrop(hwnd: HWND, is_dark: bool, acrylic: bool) {
             size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
         );
 
+        // Suppress Windows' solid accent-colored titlebar strip (when user enabled ColorPrevalence)
+        // so Mica / Acrylic extends seamlessly all the way to y = 0.
+        let caption_none: u32 = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            &caption_none as *const _ as *const _,
+            size_of::<u32>() as u32,
+        );
+
         let margins = MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
@@ -100,7 +115,7 @@ pub fn apply_win11_backdrop(hwnd: HWND, is_dark: bool, acrylic: bool) {
     }
 }
 
-/// Reusable 32bpp premultiplied offscreen DIB + Software Direct2D RenderTarget (0 MB GPU VRAM, ~5 MB RAM).
+/// Reusable 32bpp premultiplied offscreen DIB + Software Direct2D RenderTarget (0 MB GPU VRAM).
 pub struct D2dCanvas {
     #[allow(dead_code)]
     pub factory: ID2D1Factory,
@@ -215,6 +230,7 @@ impl D2dCanvas {
             self.rt.SetDpi(dpi.max(96) as f32, dpi.max(96) as f32);
             if self.rt.BindDC(self.mem_dc, &rc).is_ok() {
                 self.rt.BeginDraw();
+                // Clear to pure transparent so DWM paints genuine Win11 Mica / Acrylic underneath
                 self.rt.Clear(Some(&D2D1_COLOR_F {
                     r: 0.0,
                     g: 0.0,
@@ -254,7 +270,7 @@ impl Drop for D2dCanvas {
 }
 
 // =========================================================================
-// Fluent Geometry, Typography & Official Segoe Fluent Icons
+// Fluent 2 Geometry, Typography & Official Segoe Fluent Icons
 // =========================================================================
 
 #[inline]
@@ -299,7 +315,7 @@ fn make_font_format(
     }
 }
 
-/// Draws text using official Windows 11 `Segoe UI Variable Text` (with seamless CJK YaHei fallback).
+/// Draws text using official Windows 11 `Segoe UI Variable Text` / `Display` (auto CJK YaHei fallback).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_text(
     rt: &ID2D1DCRenderTarget,
@@ -311,7 +327,7 @@ pub fn draw_text(
     color: D2D1_COLOR_F,
     align: DWRITE_TEXT_ALIGNMENT,
 ) {
-    let family = if size >= 20.0 {
+    let family = if size >= 22.0 {
         w!("Segoe UI Variable Display")
     } else {
         w!("Segoe UI Variable Text")
@@ -422,24 +438,23 @@ pub fn stroke_rounded_rect(
     }
 }
 
-/// Draws a WinUI 3 Fluent elevated button/card surface with subtle specular edge.
+/// Official WinUI 3 `SettingsCard` surface (4px corner radius, `CardBackgroundFillColorDefault`).
 pub fn draw_fluent_card(
     rt: &ID2D1DCRenderTarget,
     rect: D2D_RECT_F,
-    radius: f32,
     hovered: bool,
     pal: &ThemePalette,
 ) {
     fill_rounded_rect(
         rt,
         rect,
-        radius,
+        4.0,
         if hovered { pal.card_bg_hover } else { pal.card_bg },
     );
-    stroke_rounded_rect(rt, rect, radius, 1.0, pal.card_border);
+    stroke_rounded_rect(rt, rect, 4.0, 1.0, pal.card_border);
 }
 
-/// Draws a WinUI 3 standard button (Default or Accent) with subtle Fluent elevation bevel.
+/// Official WinUI 3 standard / accent Button (4px radius + elevation hairline).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_fluent_button(
     rt: &ID2D1DCRenderTarget,
@@ -453,19 +468,18 @@ pub fn draw_fluent_button(
     let bg = if accent {
         if hovered { pal.accent_hover } else { pal.accent }
     } else if hovered {
-        pal.pill_hover
+        pal.control_hover
     } else {
-        pal.pill_bg
+        pal.control_bg
     };
     let fg = if accent {
         pal.accent_text
     } else {
         pal.text_primary
     };
-    fill_rounded_rect(rt, rect, 5.0, bg);
+    fill_rounded_rect(rt, rect, 4.0, bg);
     if !accent {
-        stroke_rounded_rect(rt, rect, 5.0, 1.0, pal.card_border);
-        // Signature WinUI 3 bottom elevation hairline in Light mode / top specular edge in Dark mode
+        stroke_rounded_rect(rt, rect, 4.0, 1.0, pal.control_border);
         let edge_y = if pal.is_dark {
             rect.top + 0.5
         } else {
@@ -475,11 +489,11 @@ pub fn draw_fluent_button(
             if let Ok(eb) = rt.CreateSolidColorBrush(&pal.control_elevation_edge, None) {
                 rt.DrawLine(
                     Vector2 {
-                        x: rect.left + 5.0,
+                        x: rect.left + 4.0,
                         y: edge_y,
                     },
                     Vector2 {
-                        x: rect.right - 5.0,
+                        x: rect.right - 4.0,
                         y: edge_y,
                     },
                     &eb,
@@ -501,7 +515,7 @@ pub fn draw_fluent_button(
     );
 }
 
-/// Draws an authentic Windows 11 Quick-Settings Fluent Slider (4px track, accent fill, morphing double-ring thumb).
+/// Authentic Windows 11 Quick-Settings / WinUI 3 Slider (4px track, 20px thumb, morphing inner disc).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_fluent_slider(
     rt: &ID2D1DCRenderTarget,
@@ -522,7 +536,7 @@ pub fn draw_fluent_slider(
 
     let accent = fill_color_override.unwrap_or(pal.accent);
 
-    // Background track
+    // Unfilled rail
     fill_rounded_rect(
         rt,
         D2D_RECT_F {
@@ -535,7 +549,7 @@ pub fn draw_fluent_slider(
         pal.slider_track,
     );
 
-    // Filled progress
+    // Active filled progress
     if thumb_x > left + 1.0 {
         fill_rounded_rect(
             rt,
@@ -550,14 +564,14 @@ pub fn draw_fluent_slider(
         );
     }
 
-    // Win11 Fluent thumb: 10px outer radius + subtle shadow + inner accent disc morphing 5.0 -> 6.4 -> 4.1px
-    let outer_r = 9.5f32;
+    // WinUI 3 Slider thumb: 20px outer circle, inner accent disc 5.2 -> 6.8 (hover) -> 4.2 (pressed)
+    let outer_r = 10.0f32;
     let inner_r = if dragging {
-        4.1
+        4.2
     } else if hovered {
-        6.4
+        6.8
     } else {
-        5.0
+        5.2
     };
 
     unsafe {
@@ -565,17 +579,17 @@ pub fn draw_fluent_slider(
             r: 0.0,
             g: 0.0,
             b: 0.0,
-            a: if pal.is_dark { 0.38 } else { 0.14 },
+            a: if pal.is_dark { 0.36 } else { 0.12 },
         };
         if let Ok(sb) = rt.CreateSolidColorBrush(&shadow_col, None) {
             rt.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
                         x: thumb_x,
-                        y: cy + 1.2,
+                        y: cy + 1.1,
                     },
-                    radiusX: outer_r + 0.4,
-                    radiusY: outer_r + 0.4,
+                    radiusX: outer_r + 0.3,
+                    radiusY: outer_r + 0.3,
                 },
                 &sb,
             );
@@ -615,7 +629,7 @@ pub fn draw_fluent_slider(
     }
 }
 
-/// Draws an authentic Windows 11 Settings ToggleSwitch with "开" / "关" label to its left.
+/// Official WinUI 3 ToggleSwitch (40x20 DIP) with "开" / "关" label to its left.
 pub fn draw_fluent_toggle_with_label(
     rt: &ID2D1DCRenderTarget,
     dwrite: &IDWriteFactory,
@@ -628,16 +642,15 @@ pub fn draw_fluent_toggle_with_label(
         rt,
         dwrite,
         if on { "开" } else { "关" },
-        rect_f(toggle_rect.left - 34.0, toggle_rect.top - 2.0, 26.0, 24.0),
-        13.0,
+        rect_f(toggle_rect.left - 34.0, toggle_rect.top - 2.0, 24.0, 24.0),
+        13.5,
         WEIGHT_NORMAL,
-        pal.text_secondary,
-        windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_TRAILING,
+        pal.text_primary,
+        DWRITE_TEXT_ALIGNMENT_TRAILING,
     );
     draw_fluent_toggle(rt, toggle_rect, on, hovered, pal);
 }
 
-/// Draws a Windows 11 Fluent toggle switch (40x20 DIP).
 pub fn draw_fluent_toggle(
     rt: &ID2D1DCRenderTarget,
     rect: D2D_RECT_F,
@@ -652,23 +665,13 @@ pub fn draw_fluent_toggle(
         let bg = if hovered { pal.accent_hover } else { pal.accent };
         fill_rounded_rect(rt, rect, r, bg);
     } else {
-        let bg = if hovered {
-            pal.subtle_hover
-        } else {
-            D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }
-        };
-        if bg.a > 0.0 {
-            fill_rounded_rect(rt, rect, r, bg);
+        if hovered {
+            fill_rounded_rect(rt, rect, r, pal.subtle_hover);
         }
-        stroke_rounded_rect(rt, rect, r, 1.2, pal.text_secondary);
+        stroke_rounded_rect(rt, rect, r, 1.0, pal.control_strong_border);
     }
 
-    let knob_r = if hovered { 6.5 } else { 5.8 };
+    let knob_r = if hovered { 6.8 } else { 6.0 };
     let knob_x = if on {
         rect.right - r
     } else {
@@ -677,7 +680,7 @@ pub fn draw_fluent_toggle(
     let knob_col = if on {
         pal.accent_text
     } else {
-        pal.text_secondary
+        pal.control_strong_border
     };
     unsafe {
         if let Ok(b) = rt.CreateSolidColorBrush(&knob_col, None) {
