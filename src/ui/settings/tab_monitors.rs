@@ -1,3 +1,4 @@
+use super::anim::{SettingsAnim, action_key};
 use super::controls::draw_stepper;
 use super::{Action, HitBox};
 use crate::config::AppConfig;
@@ -5,8 +6,8 @@ use crate::monitor::{HdrState, MonitorSnapshot};
 use crate::theme::ThemePalette;
 use crate::ui::d2d::{
     ALIGN_LEFT, ICON_MONITOR, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, draw_fluent_button,
-    draw_fluent_card, draw_fluent_icon, draw_fluent_toggle_with_label, draw_text,
-    fill_rounded_rect, rect_f,
+    draw_fluent_card, draw_fluent_icon, draw_fluent_toggle_animated, draw_text, fill_rounded_rect,
+    rect_f,
 };
 use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_ALIGNMENT_CENTER, IDWriteFactory};
@@ -21,9 +22,13 @@ pub fn render_monitors(
     cfg: &AppConfig,
     monitors: &[MonitorSnapshot],
     hover: &Option<Action>,
+    pressed: &Option<Action>,
+    anim: &mut SettingsAnim,
     pal: &ThemePalette,
     hit_boxes: &mut Vec<HitBox>,
-) -> f32 {
+) -> (f32, bool) {
+    let mut moving = false;
+
     draw_text(
         rt,
         dwrite,
@@ -35,13 +40,16 @@ pub fn render_monitors(
         ALIGN_LEFT,
     );
     let ref_r = rect_f(cx + cw - 92.0, y + 3.0, 92.0, 32.0);
+    let (ref_hov, m) = anim.hover_alpha("RefreshMonitors", hover.as_ref() == Some(&Action::RefreshMonitors));
+    moving |= m;
     draw_fluent_button(
         rt,
         dwrite,
         ref_r,
         "重新扫描",
         false,
-        hover.as_ref() == Some(&Action::RefreshMonitors),
+        ref_hov,
+        pressed.as_ref() == Some(&Action::RefreshMonitors),
         pal,
     );
     hit_boxes.push(HitBox {
@@ -52,7 +60,7 @@ pub fn render_monitors(
 
     if monitors.is_empty() {
         let er = rect_f(cx, y, cw, 68.0);
-        draw_fluent_card(rt, er, false, pal);
+        draw_fluent_card(rt, er, 0.0, false, pal);
         draw_text(
             rt,
             dwrite,
@@ -63,14 +71,14 @@ pub fn render_monitors(
             pal.text_secondary,
             DWRITE_TEXT_ALIGNMENT_CENTER,
         );
-        return y + 76.0;
+        return (y + 76.0, moving);
     }
 
     for mon in monitors {
         let ov = cfg.override_for(&mon.key);
         let card_h = 160.0;
         let cr = rect_f(cx, y, cw, card_h);
-        draw_fluent_card(rt, cr, false, pal);
+        draw_fluent_card(rt, cr, 0.0, false, pal);
 
         draw_fluent_icon(
             rt,
@@ -135,7 +143,7 @@ pub fn render_monitors(
             pal.text_secondary,
             ALIGN_LEFT,
         );
-        draw_stepper(
+        moving |= draw_stepper(
             rt,
             dwrite,
             cx + 88.0,
@@ -144,6 +152,8 @@ pub fn render_monitors(
             Action::MonitorMinDelta(mon.key.clone(), -5),
             Action::MonitorMinDelta(mon.key.clone(), 5),
             hover,
+            pressed,
+            anim,
             pal,
             hit_boxes,
         );
@@ -158,7 +168,7 @@ pub fn render_monitors(
             pal.text_secondary,
             ALIGN_LEFT,
         );
-        draw_stepper(
+        moving |= draw_stepper(
             rt,
             dwrite,
             cx + 288.0,
@@ -167,6 +177,8 @@ pub fn render_monitors(
             Action::MonitorMaxDelta(mon.key.clone(), -5),
             Action::MonitorMaxDelta(mon.key.clone(), 5),
             hover,
+            pressed,
+            anim,
             pal,
             hit_boxes,
         );
@@ -183,13 +195,22 @@ pub fn render_monitors(
             ALIGN_LEFT,
         );
         let sdr_act = Action::MonitorToggleSdr(mon.key.clone());
+        let (sdr_ta, m) = anim.toggle_state(
+            &action_key(&sdr_act),
+            ov.use_sdr_when_hdr,
+            hover.as_ref() == Some(&sdr_act),
+            pressed.as_ref() == Some(&sdr_act),
+        );
+        moving |= m;
         let sdr_tr = rect_f(cx + 216.0, r3_y + 2.0, 40.0, 20.0);
-        draw_fluent_toggle_with_label(
+        draw_fluent_toggle_animated(
             rt,
             dwrite,
             sdr_tr,
             ov.use_sdr_when_hdr,
-            hover.as_ref() == Some(&sdr_act),
+            sdr_ta.pos,
+            sdr_ta.hover,
+            sdr_ta.press,
             pal,
         );
         hit_boxes.push(HitBox {
@@ -208,13 +229,22 @@ pub fn render_monitors(
             ALIGN_LEFT,
         );
         let hid_act = Action::MonitorToggleHidden(mon.key.clone());
+        let (hid_ta, m) = anim.toggle_state(
+            &action_key(&hid_act),
+            ov.hidden,
+            hover.as_ref() == Some(&hid_act),
+            pressed.as_ref() == Some(&hid_act),
+        );
+        moving |= m;
         let hid_tr = rect_f(cr.right - 56.0, r3_y + 2.0, 40.0, 20.0);
-        draw_fluent_toggle_with_label(
+        draw_fluent_toggle_animated(
             rt,
             dwrite,
             hid_tr,
             ov.hidden,
-            hover.as_ref() == Some(&hid_act),
+            hid_ta.pos,
+            hid_ta.hover,
+            hid_ta.press,
             pal,
         );
         hit_boxes.push(HitBox {
@@ -225,5 +255,5 @@ pub fn render_monitors(
         y += card_h + 8.0;
     }
 
-    y
+    (y, moving)
 }

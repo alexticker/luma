@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 use std::mem::size_of;
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
@@ -22,12 +22,9 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    HICON, ICONINFO, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterWindowMessageW,
-    SM_CXSMICON, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-    TrackPopupMenu,
+    CreateIconIndirect, DestroyIcon, HICON, ICONINFO, RegisterWindowMessageW, SM_CXSMICON,
 };
-use windows_core::{PCWSTR, w};
+use windows_core::w;
 use windows_numerics::Vector2;
 
 pub const WM_LUMA_TRAY: u32 = 0x8000 + 1; // WM_APP + 1
@@ -133,37 +130,6 @@ impl TrayIcon {
             guidItem: Default::default(),
         };
         unsafe { Shell_NotifyIconGetRect(&id).ok() }
-    }
-
-    pub fn show_context_menu(&self, linked_sliders: bool) {
-        unsafe {
-            let Ok(hmenu) = CreatePopupMenu() else {
-                return;
-            };
-            let _ = AppendMenuW(hmenu, MF_STRING, CMD_OPEN_FLYOUT, w!("打开 Luma 亮度面板"));
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            let link_flags = MF_STRING | if linked_sliders { MF_CHECKED } else { MF_UNCHECKED };
-            let _ = AppendMenuW(hmenu, link_flags, CMD_TOGGLE_LINK, w!("多屏亮度联动"));
-            let _ = AppendMenuW(hmenu, MF_STRING, CMD_REFRESH, w!("刷新显示器"));
-            let _ = AppendMenuW(hmenu, MF_STRING, CMD_DISPLAYS_OFF, w!("关闭显示器屏幕"));
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(hmenu, MF_STRING, CMD_OPEN_SETTINGS, w!("设置..."));
-            let _ = AppendMenuW(hmenu, MF_STRING, CMD_EXIT, w!("退出 Luma"));
-
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            let _ = SetForegroundWindow(self.hwnd);
-            let _ = TrackPopupMenu(
-                hmenu,
-                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
-                pt.x,
-                pt.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(hmenu);
-        }
     }
 
     fn base_nid(&self) -> NOTIFYICONDATAW {

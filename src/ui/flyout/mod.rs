@@ -181,7 +181,7 @@ impl FlyoutWindow {
 
         unsafe {
             let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
-            (*state).vsync = Some(VsyncDriver::spawn(hwnd));
+            (*state).vsync = Some(VsyncDriver::spawn(hwnd, WM_FLYOUT_VSYNC, "luma-flyout-vsync"));
         }
 
         apply_win11_backdrop(hwnd, palette.is_dark, true);

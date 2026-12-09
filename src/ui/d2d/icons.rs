@@ -8,6 +8,7 @@ pub const ICON_LINK: &str = "\u{E71B}";
 pub const ICON_REFRESH: &str = "\u{E72C}";
 pub const ICON_SPARKLE: &str = "\u{E734}";
 pub const ICON_MINUS: &str = "\u{E738}";
+pub const ICON_CHECKMARK: &str = "\u{E73E}";
 pub const ICON_DELETE: &str = "\u{E74D}";
 pub const ICON_KEYBOARD: &str = "\u{E765}";
 pub const ICON_COLOR: &str = "\u{E790}";

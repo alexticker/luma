@@ -1,9 +1,11 @@
+mod anim;
 mod controls;
 mod tab_general;
 mod tab_hotkeys;
 mod tab_monitors;
 mod tab_schedule;
 
+use anim::{SettingsAnim, action_key};
 use crate::autostart;
 use crate::config::{AppConfig, ScheduleRule, ThemeMode};
 use crate::monitor::MonitorSnapshot;
@@ -13,9 +15,14 @@ use crate::ui::d2d::{
     WEIGHT_NORMAL, apply_win11_backdrop, draw_app_icon, draw_fluent_icon, draw_text,
     fill_rounded_rect, hit_test, rect_f,
 };
+use crate::ui::vsync::VsyncDriver;
 use std::mem::size_of;
+use std::time::Instant;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
+};
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTOPRIMARY,
@@ -25,8 +32,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_ESCAPE, VK_MENU,
-    VK_SHIFT,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -34,19 +41,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, LoadIconW, MINMAXINFO, NCCALCSIZE_PARAMS, PostMessageW, RegisterClassExW,
     SM_CXPADDEDBORDER, SM_CYFRAME, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_SIZE, WM_SYSKEYDOWN,
-    WNDCLASSEXW, WS_CAPTION, WS_EX_APPWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
+    ShowWindow, WM_CAPTURECHANGED, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT,
+    WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION, WS_EX_APPWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows_core::{PCWSTR, w};
+use windows_numerics::Matrix3x2;
 
 pub const WM_SETTINGS_CONFIG_CHANGED: u32 = 0x8000 + 30;
 pub const WM_SETTINGS_REFRESH_MONITORS: u32 = 0x8000 + 31;
+const WM_SETTINGS_VSYNC: u32 = 0x8000 + 39;
 
 const WIN_W_DIP: f32 = 880.0;
 const WIN_H_DIP: f32 = 620.0;
-const TITLEBAR_H: f32 = 38.0;
+pub(super) const TITLEBAR_H: f32 = 38.0;
 const NAV_W: f32 = 232.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,10 +112,13 @@ struct SettingsState {
     scroll_y: f32,
     max_scroll: f32,
     hover: Option<Action>,
+    pressed: Option<Action>,
     recording_hotkey: Option<usize>,
     hit_boxes: Vec<HitBox>,
     tracking_mouse: bool,
     visible: bool,
+    anim: SettingsAnim,
+    vsync: Option<VsyncDriver>,
 }
 
 pub struct SettingsWindow {
@@ -117,6 +129,13 @@ pub struct SettingsWindow {
 fn is_window_maximized(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 };
     (style & WS_MAXIMIZE.0) != 0
+}
+
+fn wake_vsync(st: &mut SettingsState) {
+    st.anim.last_tick = Instant::now();
+    if let Some(ref vs) = st.vsync {
+        vs.start();
+    }
 }
 
 impl SettingsWindow {
@@ -157,10 +176,13 @@ impl SettingsWindow {
             scroll_y: 0.0,
             max_scroll: 0.0,
             hover: None,
+            pressed: None,
             recording_hotkey: None,
             hit_boxes: Vec::new(),
             tracking_mouse: false,
             visible: false,
+            anim: SettingsAnim::new(Tab::General),
+            vsync: None,
         }));
 
         let hmon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
@@ -202,6 +224,14 @@ impl SettingsWindow {
             .ok()?
         };
 
+        unsafe {
+            (*state).vsync = Some(VsyncDriver::spawn(
+                hwnd,
+                WM_SETTINGS_VSYNC,
+                "luma-settings-vsync",
+            ));
+        }
+
         apply_win11_backdrop(hwnd, palette.is_dark, false);
         unsafe {
             let _ = SetWindowPos(
@@ -225,7 +255,9 @@ impl SettingsWindow {
         st.monitors = monitors;
         st.palette = palette;
         st.recording_hotkey = None;
+        st.pressed = None;
         st.visible = true;
+        st.anim.on_tab_changed(st.tab);
         if theme_changed {
             apply_win11_backdrop(self.hwnd, palette.is_dark, false);
         }
@@ -247,6 +279,7 @@ impl SettingsWindow {
             let _ = SetForegroundWindow(self.hwnd);
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
+        wake_vsync(st);
     }
 
     pub fn update_data(&mut self, monitors: Vec<MonitorSnapshot>, palette: ThemePalette) {
@@ -272,6 +305,11 @@ impl SettingsWindow {
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
         unsafe {
+            if !self.state.is_null() {
+                if let Some(ref vs) = (*self.state).vsync {
+                    vs.stop();
+                }
+            }
             let _ = DestroyWindow(self.hwnd);
             if !self.state.is_null() {
                 drop(Box::from_raw(self.state));
@@ -287,6 +325,7 @@ fn notify_config_changed(hwnd: HWND, st: &mut SettingsState) {
         apply_win11_backdrop(hwnd, new_pal.is_dark, false);
     }
     st.palette = new_pal;
+    wake_vsync(st);
     unsafe {
         let _ = PostMessageW(
             Some(st.owner_hwnd),
@@ -314,17 +353,24 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
     let monitors = st.monitors.clone();
     let tab = st.tab;
     let hover = st.hover.clone();
+    let pressed = st.pressed.clone();
     let rec_hk = st.recording_hotkey;
     let scroll_y = st.scroll_y;
+    let (enter_slide, enter_opacity) = st.anim.page_entrance();
+    let nav_pill_top = st.anim.nav_pill_top;
+    let nav_pill_bottom = st.anim.nav_pill_bottom;
+
     let mut hit_boxes: Vec<HitBox> = Vec::new();
     let mut content_end_y = 0.0f32;
     let mut viewport_h = 540.0f32;
+    let mut any_anim = st.anim.page_entering;
+
+    let anim_ref = &mut st.anim;
 
     st.canvas.render(hdc, px_w, px_h, dpi, |rt, dwrite, _stroke, w, h| {
         viewport_h = h - TITLEBAR_H;
 
-        // 1. Seamless Mica titlebar (left identity only; top-right caption buttons are
-        //    rendered & handled 100% natively by DWM via DwmDefWindowProc with Snap Layouts!)
+        // 1. Seamless Mica titlebar identity (native DWM handles top-right caption buttons)
         draw_app_icon(rt, rect_f(16.0, 10.0, 18.0, 18.0));
         draw_text(
             rt,
@@ -337,7 +383,7 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
             ALIGN_LEFT,
         );
 
-        // 2. Seamless Left NavigationView rail (zero vertical divider line)
+        // 2. Seamless Left NavigationView rail with connected elastic vertical accent pill
         let nav_pad = 12.0;
         let nav_items = [
             (Tab::General, ICON_SETTINGS, "常规"),
@@ -347,27 +393,33 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
         ];
         let mut ny = TITLEBAR_H + 18.0;
         for (t, glyph, label) in nav_items {
+            let act = Action::SelectTab(t);
             let nr = rect_f(nav_pad, ny, NAV_W - nav_pad * 2.0, 36.0);
             let active = tab == t;
-            let hov = hover == Some(Action::SelectTab(t));
+            let is_hov = hover.as_ref() == Some(&act);
+            let is_pre = pressed.as_ref() == Some(&act);
+            let (ha, m) = anim_ref.hover_alpha(&action_key(&act), is_hov && !active);
+            any_anim |= m;
+
             if active {
                 fill_rounded_rect(rt, nr, 4.0, pal.nav_selected_bg);
-                fill_rounded_rect(
-                    rt,
-                    rect_f(nav_pad + 1.0, ny + 10.0, 3.0, 16.0),
-                    1.5,
-                    pal.accent,
-                );
-            } else if hov {
-                fill_rounded_rect(rt, nr, 4.0, pal.subtle_hover);
+            } else if is_pre {
+                let mut c = pal.subtle_hover;
+                c.a *= 1.4;
+                fill_rounded_rect(rt, nr, 4.0, c);
+            } else if ha > 0.01 {
+                let mut c = pal.subtle_hover;
+                c.a *= ha;
+                fill_rounded_rect(rt, nr, 4.0, c);
             }
+            let fg = if is_pre { pal.text_secondary } else { pal.text_primary };
             draw_fluent_icon(
                 rt,
                 dwrite,
                 glyph,
                 rect_f(nav_pad + 12.0, ny, 22.0, 36.0),
                 15.0,
-                pal.text_primary,
+                fg,
             );
             draw_text(
                 rt,
@@ -376,17 +428,26 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
                 rect_f(nav_pad + 44.0, ny, NAV_W - 64.0, 36.0),
                 14.0,
                 if active { WEIGHT_MEDIUM } else { WEIGHT_NORMAL },
-                pal.text_primary,
+                fg,
                 ALIGN_LEFT,
             );
             hit_boxes.push(HitBox {
                 rect: nr,
-                action: Action::SelectTab(t),
+                action: act,
             });
             ny += 40.0;
         }
 
-        // 3. Right Content Pane (clipped cleanly below titlebar)
+        // Signature Win11 NavigationView connected indicator pill (stretches between tabs!)
+        let pill_h = (nav_pill_bottom - nav_pill_top).max(16.0);
+        fill_rounded_rect(
+            rt,
+            rect_f(nav_pad + 1.0, nav_pill_top, 3.0, pill_h),
+            1.5,
+            pal.accent,
+        );
+
+        // 3. Right Content Pane with WinUI 3 EntranceNavigationTransitionInfo (slide-up + fade-in)
         let cx = NAV_W + 24.0;
         let cw = (w - cx - 32.0).clamp(320.0, 820.0);
         let clip_r = D2D_RECT_F {
@@ -402,23 +463,54 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
             );
         }
 
-        let start_y = TITLEBAR_H + 14.0 - scroll_y;
-        let end_y = match tab {
-            Tab::General => {
-                tab_general::render_general(rt, dwrite, cx, start_y, cw, &cfg, &hover, &pal, &mut hit_boxes)
+        let used_layer = if enter_opacity < 0.995 {
+            if let Ok(layer) = unsafe { rt.CreateLayer(None) } {
+                let params = D2D1_LAYER_PARAMETERS {
+                    contentBounds: clip_r,
+                    geometricMask: std::mem::ManuallyDrop::new(None),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: enter_opacity,
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                };
+                unsafe {
+                    rt.PushLayer(&params, &layer);
+                }
+                true
+            } else {
+                false
             }
-            Tab::Monitors => tab_monitors::render_monitors(
-                rt, dwrite, cx, start_y, cw, &cfg, &monitors, &hover, &pal, &mut hit_boxes,
-            ),
-            Tab::Schedule => {
-                tab_schedule::render_schedule(rt, dwrite, cx, start_y, cw, &cfg, &hover, &pal, &mut hit_boxes)
-            }
-            Tab::Hotkeys => tab_hotkeys::render_hotkeys(
-                rt, dwrite, cx, start_y, cw, &cfg, rec_hk, &hover, &pal, &mut hit_boxes,
-            ),
+        } else {
+            false
         };
 
-        content_end_y = end_y + scroll_y + 24.0;
+        let start_y = TITLEBAR_H + 14.0 - scroll_y + enter_slide;
+        let (end_y, tab_anim) = match tab {
+            Tab::General => tab_general::render_general(
+                rt, dwrite, cx, start_y, cw, &cfg, &hover, &pressed, anim_ref, &pal, &mut hit_boxes,
+            ),
+            Tab::Monitors => tab_monitors::render_monitors(
+                rt, dwrite, cx, start_y, cw, &cfg, &monitors, &hover, &pressed, anim_ref, &pal,
+                &mut hit_boxes,
+            ),
+            Tab::Schedule => tab_schedule::render_schedule(
+                rt, dwrite, cx, start_y, cw, &cfg, &hover, &pressed, anim_ref, &pal, &mut hit_boxes,
+            ),
+            Tab::Hotkeys => tab_hotkeys::render_hotkeys(
+                rt, dwrite, cx, start_y, cw, &cfg, rec_hk, &hover, &pressed, anim_ref, &pal,
+                &mut hit_boxes,
+            ),
+        };
+        any_anim |= tab_anim;
+
+        if used_layer {
+            unsafe {
+                rt.PopLayer();
+            }
+        }
+
+        content_end_y = (end_y - enter_slide) + scroll_y + 24.0;
 
         let total_content = (content_end_y - TITLEBAR_H).max(1.0);
         if total_content > viewport_h {
@@ -437,7 +529,14 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
 
     st.max_scroll = ((content_end_y - TITLEBAR_H) - viewport_h).max(0.0);
     st.scroll_y = st.scroll_y.clamp(0.0, st.max_scroll);
+    st.anim.scroll_target = st.anim.scroll_target.clamp(0.0, st.max_scroll);
     st.hit_boxes = hit_boxes;
+
+    if any_anim {
+        if let Some(ref vs) = st.vsync {
+            vs.start();
+        }
+    }
 
     unsafe {
         let _ = EndPaint(hwnd, &ps);
@@ -454,11 +553,15 @@ fn mouse_dip(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
 fn handle_action(hwnd: HWND, st: &mut SettingsState, act: Action) {
     match act {
         Action::SelectTab(t) => {
-            st.tab = t;
-            st.scroll_y = 0.0;
-            st.recording_hotkey = None;
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
+            if st.tab != t {
+                st.tab = t;
+                st.scroll_y = 0.0;
+                st.recording_hotkey = None;
+                st.anim.on_tab_changed(t);
+                wake_vsync(st);
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             }
             return;
         }
@@ -590,7 +693,6 @@ unsafe extern "system" fn settings_wnd_proc(
         }
     }
 
-    // Let Windows 11 DWM handle native Minimize / Maximize (with Snap Layouts) / Close buttons!
     let mut dwm_res = LRESULT(0);
     if unsafe { DwmDefWindowProc(hwnd, msg, wparam, lparam, &mut dwm_res) }.as_bool() {
         return dwm_res;
@@ -666,12 +768,29 @@ unsafe extern "system" fn settings_wnd_proc(
             paint_settings(hwnd, st);
             LRESULT(0)
         }
+        WM_SETTINGS_VSYNC => {
+            let still_active = st.anim.tick(&mut st.scroll_y, st.max_scroll);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            if !still_active {
+                if let Some(ref vs) = st.vsync {
+                    vs.stop();
+                }
+            }
+            LRESULT(0)
+        }
         WM_CLOSE => {
+            if let Some(ref vs) = st.vsync {
+                vs.stop();
+            }
             st.visible = false;
             st.recording_hotkey = None;
             st.hover = None;
+            st.pressed = None;
             st.canvas.release_bitmap();
             unsafe {
+                let _ = ReleaseCapture();
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
             LRESULT(0)
@@ -698,6 +817,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 .map(|b| b.action.clone());
             if next_hov != st.hover {
                 st.hover = next_hov;
+                wake_vsync(st);
                 unsafe {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
@@ -708,6 +828,7 @@ unsafe extern "system" fn settings_wnd_proc(
             st.tracking_mouse = false;
             if st.hover.is_some() {
                 st.hover = None;
+                wake_vsync(st);
                 unsafe {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
@@ -716,14 +837,21 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_LBUTTONDOWN => {
             let (mx, my) = mouse_dip(hwnd, lparam);
-            if let Some(act) = st
+            let target = st
                 .hit_boxes
                 .iter()
                 .rev()
                 .find(|b| hit_test(b.rect, mx, my))
-                .map(|b| b.action.clone())
-            {
-                handle_action(hwnd, st, act);
+                .map(|b| b.action.clone());
+            if let Some(act) = target {
+                st.pressed = Some(act);
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                wake_vsync(st);
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
             } else if st.recording_hotkey.is_some() {
                 st.recording_hotkey = None;
                 unsafe {
@@ -732,12 +860,45 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_LBUTTONUP => {
+            let (mx, my) = mouse_dip(hwnd, lparam);
+            let was_pressed = st.pressed.take();
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            if let Some(pressed_act) = was_pressed {
+                let released_on = st
+                    .hit_boxes
+                    .iter()
+                    .rev()
+                    .find(|b| hit_test(b.rect, mx, my))
+                    .map(|b| b.action.clone());
+                if released_on.as_ref() == Some(&pressed_act) {
+                    handle_action(hwnd, st, pressed_act);
+                } else {
+                    wake_vsync(st);
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            if st.pressed.is_some() {
+                st.pressed = None;
+                wake_vsync(st);
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
-            st.scroll_y = (st.scroll_y - (delta as f32 / 120.0) * 48.0).clamp(0.0, st.max_scroll);
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
+            st.anim.scroll_target =
+                (st.anim.scroll_target - (delta as f32 / 120.0) * 68.0).clamp(0.0, st.max_scroll);
+            wake_vsync(st);
             LRESULT(0)
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {

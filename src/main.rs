@@ -19,6 +19,7 @@ use tray::{
     CMD_DISPLAYS_OFF, CMD_EXIT, CMD_OPEN_FLYOUT, CMD_OPEN_SETTINGS, CMD_REFRESH, CMD_TOGGLE_LINK,
     TrayIcon, WM_LUMA_TRAY,
 };
+use ui::context_menu::FluentContextMenu;
 use ui::flyout::{
     FLYOUT_ACT_OPEN_SETTINGS, FLYOUT_ACT_REFRESH, FLYOUT_ACT_SLEEP_DISPLAYS,
     FLYOUT_ACT_TOGGLE_LINK, FlyoutWindow, WM_FLYOUT_ACTION, WM_FLYOUT_SET_BRIGHTNESS,
@@ -58,6 +59,7 @@ struct AppState {
     monitors: MonitorManager,
     tray: TrayIcon,
     flyout: FlyoutWindow,
+    context_menu: FluentContextMenu,
     settings_win: Option<SettingsWindow>,
     hotkeys: HotkeyManager,
     scheduler: BrightnessScheduler,
@@ -94,16 +96,19 @@ impl AppState {
 
     fn toggle_flyout(&mut self) {
         if self.flyout.is_visible() {
+            self.context_menu.hide();
             self.flyout.hide();
             return;
         }
         if self.flyout.was_just_hidden() {
+            self.context_menu.hide();
             return;
         }
         let pal = current_palette(self.cfg.theme_mode);
         let vis = self.monitors.visible_snapshots();
         self.flyout.update_data(vis, pal, &self.cfg);
         self.flyout.show_near(self.tray.icon_rect());
+        self.context_menu.hide();
     }
 
     fn open_settings(&mut self) {
@@ -116,8 +121,9 @@ impl AppState {
         if let Some(ref mut sw) = self.settings_win {
             sw.show(self.cfg.clone(), all, pal);
         }
-        // Hide flyout AFTER Settings takes foreground so Windows never drops focus behind other apps
+        // Hide flyout / context menu AFTER Settings takes foreground so Windows never drops focus
         self.flyout.hide();
+        self.context_menu.hide();
     }
 
     fn apply_brightness_to_all(&mut self, target: u32) {
@@ -218,6 +224,8 @@ fn main() {
     let monitors = MonitorManager::spawn(hwnd, cfg.clone());
     let tray = TrayIcon::new(hwnd, 75, system_taskbar_light_theme(), dpi);
     let flyout = FlyoutWindow::create(hwnd, pal, &cfg).expect("Failed to create flyout window");
+    let context_menu =
+        FluentContextMenu::create(hwnd, pal).expect("Failed to create Fluent context menu");
     let mut hotkeys = HotkeyManager::new();
     hotkeys.sync(hwnd, &cfg);
 
@@ -236,6 +244,7 @@ fn main() {
         monitors,
         tray,
         flyout,
+        context_menu,
         settings_win: None,
         hotkeys,
         scheduler: BrightnessScheduler::new(),
@@ -331,7 +340,8 @@ unsafe extern "system" fn host_wnd_proc(
                 }
                 WM_CONTEXTMENU => {
                     app.flyout.hide();
-                    app.tray.show_context_menu(app.cfg.linked_sliders);
+                    let pal = current_palette(app.cfg.theme_mode);
+                    app.context_menu.show_at_cursor(pal, app.cfg.linked_sliders);
                 }
                 _ => {}
             }
