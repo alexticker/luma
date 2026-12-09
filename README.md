@@ -1,45 +1,91 @@
 <p align="center">
-  <img src="assets/luma.png" width="112" height="112" alt="Luma Icon" />
+  <img src="assets/luma.png" width="96" height="96" alt="Luma" />
 </p>
 
 <h1 align="center">Luma</h1>
 
 <p align="center">
-  Native Windows 11 display brightness &amp; DDC/CI control built with <strong>Rust</strong> and <strong>windows-rs</strong>.
+  Native Windows 11 display brightness &amp; DDC/CI control.
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/alexticker/luma/releases/latest">Download</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#build">Build</a>
 </p>
 
 ---
 
-## Why Luma?
+## Screenshots
 
-Inspired by [Twinkle Tray](https://github.com/xanderfrangos/twinkle-tray), **Luma** rewrites the entire stack natively in Rust + Win32 + Direct2D + DirectWrite + Windows 11 DWM Acrylic/Mica — eliminating Electron/Chromium runtime overhead completely.
+<table>
+  <tr>
+    <td align="center" width="58%">
+      <img src="assets/screenshots/flyout.png" alt="Brightness Flyout" width="440" /><br />
+      <sub>Brightness Flyout (Acrylic)</sub>
+    </td>
+    <td align="center" width="42%">
+      <img src="assets/screenshots/context-menu.png" alt="Tray Context Menu" width="235" /><br />
+      <sub>Fluent Tray Context Menu</sub>
+    </td>
+  </tr>
+</table>
 
-- **Ultra-lightweight**: Single standalone `.exe`, ~4–10 MB RAM at rest (vs ~350 MB / 5 Electron processes), 0% idle CPU.
-- **True Windows 11 Fluent UI**:
-  - Native DWM **Acrylic** floating control panel & **Mica** settings window with native rounded corners (`DWMWCP_ROUND`).
-  - Automatic Windows 11 Light/Dark theme & system Accent Color synchronization.
-  - **Dynamic T1 Taskbar Icon**: Direct2D pixel-crisp monochrome sun/ring icon that adapts to taskbar light/dark theme, 4K Per-Monitor DPI V2, and reflects current brightness.
-  - 160Hz silky sliders with Win11 thumb morphing and mouse-wheel brightness control.
-- **Rock-solid Display Engine**:
-  - **DDC/CI (`dxva2.dll`)** low-level VCP (`0x10` / `0x13` / `0x6B`) + high-level fallback, optional **Contrast (`0x12`)** & **Input Source (`0x60`)** quick switching.
-  - **Coalescing Background Worker**: Last-value-wins + 45 ms rate-limiting + transient I²C error retry so dragging at 160Hz never stalls the UI or jams the monitor's I²C bus.
-  - **HDR-Aware**: Detects `DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO` and supports toggling between Windows **SDR Content Brightness** (`DISPLAYCONFIG_SET_SDR_WHITE_LEVEL`, 80–480 nits) and hardware DDC/CI right from the flyout.
-  - **Laptop Internal Panels**: Native COM WMI (`root\WMI` `WmiMonitorBrightness` / `WmiMonitorBrightnessMethods`) with zero `wmic.exe` or PowerShell process spawning.
-  - **Optional Software Gamma Fallback**: Linear `SetDeviceGammaRamp` (clamped ≥ 20%) for non-DDC displays.
-  - **Zero-Hook Global Hotkeys**: Native Win32 `RegisterHotKey` — no global keyboard/mouse hooks, zero impact on gaming input latency.
-  - **Time-of-Day Scheduling**: Automatic brightness schedules with cubic ease-in-out smooth transitions and startup catch-up.
-  - **Sleep / Wake & Hotplug Resilience**: `WM_DISPLAYCHANGE` + `GUID_CONSOLE_DISPLAY_STATE` debounced handle re-enumeration.
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/settings-light.png" alt="Settings - Light Mode" /><br />
+      <sub>Settings (Light · Mica)</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/screenshots/settings-dark.png" alt="Settings - Dark Mode" /><br />
+      <sub>Settings (Dark · Mica)</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/screenshots/settings-schedule.png" alt="Time-of-day Schedules" width="680" /><br />
+  <sub>Time-of-Day Schedules</sub>
+</p>
+
+## Features
+
+- **Windows 11 Fluent UI**: Native Acrylic flyout and tray context menu, Mica settings window, automatic Light/Dark mode and system accent color synchronization, dynamic monochrome tray icon, and VSync animations.
+- **Hardware & Internal Backends**: DDC/CI (`dxva2.dll`) for external monitors (brightness, optional contrast and input source switching), native WMI for laptop panels, and optional software gamma fallback.
+- **HDR Support**: Detects active HDR displays and adjusts Windows SDR content brightness (`DISPLAYCONFIG_SET_SDR_WHITE_LEVEL`), with per-monitor switching back to hardware DDC/CI.
+- **Multi-Monitor Controls**: Per-display minimum/maximum brightness limits, monitor visibility toggles, linked brightness adjustment, and mouse-wheel control.
+- **Time-of-Day Scheduling**: Automatic brightness rules with optional smooth transitions and startup catch-up.
+- **Global Hotkeys**: Configurable keyboard shortcuts via Win32 `RegisterHotKey` (brightness up/down, toggle flyout, turn displays off).
+- **Single Executable**: Standalone Windows `.exe` built with Rust and `windows-rs`, requiring no external runtime.
+
+## Download
+
+Download the latest standalone `luma.exe` from the [Releases](https://github.com/alexticker/luma/releases/latest) page (Windows 10/11 x64).
 
 ## Build
 
-Requires Rust 1.85+ (MSVC toolchain on Windows 10/11):
+Requires Rust 1.85+ with the MSVC toolchain on Windows:
 
 ```powershell
 cargo build --release
 ```
 
-The standalone executable is output at `target\release\luma.exe`.
+The executable is written to `target\release\luma.exe`.
 
 ## Configuration
 
-Settings are automatically persisted to `%APPDATA%\Luma\config.json`.
+Settings are saved automatically to `%APPDATA%\Luma\config.json`.
+
+## Acknowledgements
+
+Inspired by [Twinkle Tray](https://github.com/xanderfrangos/twinkle-tray).
+
+## License
+
+[MIT](LICENSE)
