@@ -7,9 +7,9 @@ use crate::ui::d2d::{
     ICON_CHROME_MINIMIZE, ICON_CHROME_RESTORE, ICON_CLOCK, ICON_COLOR, ICON_CONTRAST, ICON_DELETE,
     ICON_INPUT, ICON_KEYBOARD, ICON_LIGHTNING, ICON_LINK, ICON_MINUS, ICON_MONITOR, ICON_MOON,
     ICON_MOUSE, ICON_POWER, ICON_SETTINGS, ICON_SLIDERS, ICON_SPARKLE, WEIGHT_MEDIUM,
-    WEIGHT_NORMAL, WEIGHT_SEMIBOLD, apply_win11_backdrop, draw_fluent_button, draw_fluent_card,
-    draw_fluent_icon, draw_fluent_toggle_with_label, draw_text, fill_rect, fill_rounded_rect,
-    hit_test, rect_f, stroke_rounded_rect,
+    WEIGHT_NORMAL, WEIGHT_SEMIBOLD, apply_win11_backdrop, draw_app_icon, draw_fluent_button,
+    draw_fluent_card, draw_fluent_icon, draw_fluent_toggle_with_label, draw_text, fill_rect,
+    fill_rounded_rect, hit_test, rect_f, stroke_rounded_rect,
 };
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -504,19 +504,12 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
         // ============================================================
         // 1. Seamless Borderless Win11 Mica Titlebar (top 38 DIP)
         // ============================================================
-        draw_fluent_icon(
-            rt,
-            dwrite,
-            ICON_BRIGHTNESS,
-            rect_f(16.0, 8.0, 22.0, 22.0),
-            13.5,
-            pal.accent,
-        );
+        draw_app_icon(rt, rect_f(16.0, 10.0, 18.0, 18.0));
         draw_text(
             rt,
             dwrite,
             "Luma",
-            rect_f(44.0, 8.0, 120.0, 22.0),
+            rect_f(42.0, 8.0, 120.0, 22.0),
             12.0,
             WEIGHT_NORMAL,
             pal.text_primary,

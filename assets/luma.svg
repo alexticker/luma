@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="sun-rays" gradientUnits="userSpaceOnUse" x1="102" y1="70" x2="400" y2="446">
+      <stop stop-color="#FFF199"/><stop offset=".48" stop-color="#FFCC47"/><stop offset="1" stop-color="#FF9B16"/>
+    </linearGradient>
+    <linearGradient id="sun-rim" x2=".65" y2="1">
+      <stop stop-color="#FFE57A"/><stop offset=".53" stop-color="#FFB900"/><stop offset="1" stop-color="#F78609"/>
+    </linearGradient>
+    <linearGradient id="sun-pearl" x2=".6" y2="1">
+      <stop stop-color="#FFFFFF"/><stop offset=".36" stop-color="#FFF7D5"/><stop offset=".77" stop-color="#FFE091"/><stop offset="1" stop-color="#FFB63E"/>
+    </linearGradient>
+    <radialGradient id="sun-core" cx="34%" cy="26%" r="80%">
+      <stop stop-color="#FFF7B0"/><stop offset=".41" stop-color="#FFE15D"/><stop offset=".78" stop-color="#FFBA24"/><stop offset="1" stop-color="#FFA316"/>
+    </radialGradient>
+    <filter id="sun-contact" x="-20%" y="-20%" width="140%" height="145%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#B56803" flood-opacity=".23"/>
+    </filter>
+  </defs>
+  <g fill="url(#sun-rays)" stroke="#F49A1A" stroke-opacity=".74" stroke-width="4">
+    <path d="M231 53c0-14 11-25 25-25s25 11 25 25v31c0 14-11 25-25 25s-25-11-25-25z M231 428c0-14 11-25 25-25s25 11 25 25v31c0 14-11 25-25 25s-25-11-25-25z M53 231h31c14 0 25 11 25 25s-11 25-25 25H53c-14 0-25-11-25-25s11-25 25-25z M428 231h31c14 0 25 11 25 25s-11 25-25 25h-31c-14 0-25-11-25-25s11-25 25-25z"/>
+    <path d="M95 130a25 25 0 0 1 35-35l22 22a25 25 0 0 1-35 35z M360 395a25 25 0 0 1 35-35l22 22a25 25 0 0 1-35 35z M117 360a25 25 0 0 1 35 35l-22 22a25 25 0 0 1-35-35z M382 95a25 25 0 0 1 35 35l-22 22a25 25 0 0 1-35-35z"/>
+  </g>
+  <circle cx="256" cy="260" r="126" fill="url(#sun-rim)" filter="url(#sun-contact)"/>
+  <circle cx="256" cy="253" r="116" fill="url(#sun-pearl)"/>
+  <circle cx="256" cy="253" r="105" fill="url(#sun-core)"/>
+</svg>
