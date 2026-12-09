@@ -1,6 +1,6 @@
 [package]
 name = "luma"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "Luma — Native Windows 11 display brightness & DDC/CI control built with Rust and windows-rs"
 license = "MIT"

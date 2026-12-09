@@ -1,27 +1,21 @@
-use crate::config::AppConfig;
-use crate::monitor::ddcci::COMMON_INPUTS;
-use crate::monitor::{HdrState, MonitorSnapshot};
-use crate::theme::ThemePalette;
-use crate::ui::d2d::{
-    ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CONTRAST, ICON_LINK, ICON_MOON, ICON_REFRESH,
-    ICON_SETTINGS, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, apply_win11_backdrop,
-    draw_fluent_icon, draw_fluent_slider, draw_text, fill_rect, fill_rounded_rect, hit_test,
-    rect_f, stroke_rounded_rect,
+mod anim;
+mod render;
+
+use anim::{
+    AnimMode, CLOSE_DURATION_SECS, OPEN_DURATION_SECS, OPEN_FADE_SECS, VsyncDriver,
+    WM_FLYOUT_VSYNC, cubic_bezier_ease_out,
 };
+use crate::config::AppConfig;
+use crate::monitor::MonitorSnapshot;
+use crate::theme::ThemePalette;
+use crate::ui::d2d::{D2dCanvas, apply_win11_backdrop, hit_test};
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING,
-};
-use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITORINFO, MonitorFromPoint, MonitorFromRect, PAINTSTRUCT, ScreenToClient,
+    GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect, ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -30,8 +24,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
+    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
+    GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
     RegisterClassExW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
@@ -45,7 +39,6 @@ pub const WM_FLYOUT_SET_CONTRAST: u32 = 0x8000 + 21;
 pub const WM_FLYOUT_SET_INPUT: u32 = 0x8000 + 22;
 pub const WM_FLYOUT_TOGGLE_SDR: u32 = 0x8000 + 23;
 pub const WM_FLYOUT_ACTION: u32 = 0x8000 + 24;
-const WM_FLYOUT_VSYNC: u32 = 0x8000 + 29;
 
 pub const FLYOUT_ACT_TOGGLE_LINK: usize = 1;
 pub const FLYOUT_ACT_REFRESH: usize = 2;
@@ -53,124 +46,12 @@ pub const FLYOUT_ACT_SLEEP_DISPLAYS: usize = 3;
 pub const FLYOUT_ACT_OPEN_SETTINGS: usize = 4;
 
 const FLYOUT_WIDTH_DIP: f32 = 360.0;
-const PAD_X: f32 = 20.0;
-const PAD_TOP: f32 = 16.0;
-const FOOTER_H: f32 = 44.0;
-
-const OPEN_DURATION_SECS: f32 = 0.29;
-const OPEN_FADE_SECS: f32 = 0.11;
-const CLOSE_DURATION_SECS: f32 = 0.135;
-
-/// Solves Twinkle Tray's exact signature easing curve: `cubic-bezier(0.075, 0.82, 0.165, 1.0)`.
-fn cubic_bezier_ease_out(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if x >= 1.0 {
-        return 1.0;
-    }
-    const X1: f32 = 0.075;
-    const Y1: f32 = 0.82;
-    const X2: f32 = 0.165;
-    const Y2: f32 = 1.0;
-
-    let sample_x = |u: f32| -> f32 {
-        let inv = 1.0 - u;
-        3.0 * inv * inv * u * X1 + 3.0 * inv * u * u * X2 + u * u * u
-    };
-    let sample_dx = |u: f32| -> f32 {
-        let inv = 1.0 - u;
-        3.0 * inv * inv * X1 + 6.0 * inv * u * (X2 - X1) + 3.0 * u * u * (1.0 - X2)
-    };
-    let sample_y = |u: f32| -> f32 {
-        let inv = 1.0 - u;
-        3.0 * inv * inv * u * Y1 + 3.0 * inv * u * u * Y2 + u * u * u
-    };
-
-    let mut u = x;
-    for _ in 0..6 {
-        let err = sample_x(u) - x;
-        let dx = sample_dx(u);
-        if dx.abs() < 1e-5 {
-            break;
-        }
-        u = (u - err / dx).clamp(0.0, 1.0);
-    }
-    sample_y(u).clamp(0.0, 1.0)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AnimMode {
-    Idle,
-    Opening,
-    Closing,
-}
-
-/// Dedicated DWM VSync frame pacer locked 1:1 to the monitor's native refresh rate (e.g. 160 Hz).
-/// Parks completely idle on a channel when no animation is active (0.00% idle CPU).
-struct VsyncDriver {
-    active: Arc<AtomicBool>,
-    tx: mpsc::Sender<bool>,
-}
-
-impl VsyncDriver {
-    fn spawn(hwnd: HWND) -> Self {
-        let active = Arc::new(AtomicBool::new(false));
-        let active_bg = Arc::clone(&active);
-        let (tx, rx) = mpsc::channel::<bool>();
-        let hwnd_raw = hwnd.0 as isize;
-
-        let _ = thread::Builder::new()
-            .name("luma-flyout-vsync".to_string())
-            .spawn(move || {
-                while let Ok(run) = rx.recv() {
-                    if !run {
-                        continue;
-                    }
-                    while active_bg.load(Ordering::Acquire) {
-                        unsafe {
-                            if DwmFlush().is_err() {
-                                thread::sleep(Duration::from_millis(6));
-                            }
-                        }
-                        if !active_bg.load(Ordering::Acquire) {
-                            break;
-                        }
-                        unsafe {
-                            let _ = PostMessageW(
-                                Some(HWND(hwnd_raw as *mut _)),
-                                WM_FLYOUT_VSYNC,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                    }
-                }
-            });
-
-        Self { active, tx }
-    }
-
-    fn start(&self) {
-        if !self.active.swap(true, Ordering::AcqRel) {
-            let _ = self.tx.send(true);
-        }
-    }
-
-    fn stop(&self) {
-        self.active.store(false, Ordering::Release);
-    }
-}
-
-impl Drop for VsyncDriver {
-    fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
-    }
-}
+pub(super) const PAD_X: f32 = 20.0;
+pub(super) const PAD_TOP: f32 = 16.0;
+pub(super) const FOOTER_H: f32 = 44.0;
 
 #[derive(Debug, Clone, PartialEq)]
-enum HitRegion {
+pub(super) enum HitRegion {
     FooterLink,
     FooterRefresh,
     FooterSleep,
@@ -181,38 +62,37 @@ enum HitRegion {
     InputPill(usize, u32),
 }
 
-struct LayoutBox {
-    rect: D2D_RECT_F,
-    region: HitRegion,
+pub(super) struct LayoutBox {
+    pub rect: D2D_RECT_F,
+    pub region: HitRegion,
 }
 
-struct DragState {
-    monitor_idx: usize,
-    is_contrast: bool,
-    track_left: f32,
-    track_right: f32,
+pub(super) struct DragState {
+    pub monitor_idx: usize,
+    pub is_contrast: bool,
+    pub track_left: f32,
+    pub track_right: f32,
 }
 
-struct FlyoutState {
+pub(super) struct FlyoutState {
     owner_hwnd: HWND,
-    canvas: D2dCanvas,
-    palette: ThemePalette,
-    monitors: Vec<MonitorSnapshot>,
-    linked: bool,
-    show_contrast: bool,
-    show_input_source: bool,
-    show_sleep_button: bool,
+    pub canvas: D2dCanvas,
+    pub palette: ThemePalette,
+    pub monitors: Vec<MonitorSnapshot>,
+    pub linked: bool,
+    pub show_contrast: bool,
+    pub show_input_source: bool,
+    pub show_sleep_button: bool,
     scroll_step: i32,
     invert_scroll: bool,
     visible: bool,
     last_hidden_at: Instant,
-    hover_region: Option<HitRegion>,
-    drag: Option<DragState>,
-    hit_boxes: Vec<LayoutBox>,
-    slider_tracks: Vec<(usize, bool, f32, f32)>,
-    row_rects: Vec<(usize, D2D_RECT_F)>,
+    pub hover_region: Option<HitRegion>,
+    pub drag: Option<DragState>,
+    pub hit_boxes: Vec<LayoutBox>,
+    pub slider_tracks: Vec<(usize, bool, f32, f32)>,
+    pub row_rects: Vec<(usize, D2D_RECT_F)>,
     tracking_mouse: bool,
-    // 160Hz VSync animation state
     vsync: Option<VsyncDriver>,
     anim_mode: AnimMode,
     anim_started: Instant,
@@ -434,7 +314,7 @@ impl Drop for FlyoutWindow {
     }
 }
 
-fn begin_close_anim(_hwnd: HWND, st: &mut FlyoutState) {
+fn begin_close_anim(st: &mut FlyoutState) {
     if !st.visible || st.anim_mode == AnimMode::Closing {
         return;
     }
@@ -633,376 +513,11 @@ fn send_owner(st: &FlyoutState, msg: u32, wp: usize, lp: isize) {
     }
 }
 
-fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
-    let mut ps = PAINTSTRUCT::default();
-    let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
-    let mut rc = RECT::default();
-    unsafe {
-        let _ = GetClientRect(hwnd, &mut rc);
-    }
-    let px_w = (rc.right - rc.left).max(1);
-    let px_h = (rc.bottom - rc.top).max(1);
-    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-
-    let pal = st.palette;
-    let monitors = st.monitors.clone();
-    let linked = st.linked;
-    let show_contrast = st.show_contrast;
-    let show_input = st.show_input_source;
-    let show_sleep = st.show_sleep_button;
-    let hover = st.hover_region.clone();
-    let drag_info = st.drag.as_ref().map(|d| (d.monitor_idx, d.is_contrast));
-
-    let mut hit_boxes = Vec::new();
-    let mut slider_tracks = Vec::new();
-    let mut row_rects = Vec::new();
-
-    st.canvas.render(hdc, px_w, px_h, dpi, |rt, dwrite, _stroke, w, h| {
-        // Pure transparent Acrylic canvas — NO smothering gray box, NO nested borders!
-        let body_h = (h - FOOTER_H).max(1.0);
-
-        // Subtle Win11 Quick Settings bottom footer strip
-        fill_rect(rt, rect_f(0.0, body_h, w, FOOTER_H), pal.footer_bg);
-        fill_rect(rt, rect_f(0.0, body_h, w, 1.0), pal.footer_edge);
-
-        let inner_l = PAD_X;
-        let inner_r = w - PAD_X;
-        let mut y = PAD_TOP;
-
-        if monitors.is_empty() {
-            draw_text(
-                rt,
-                dwrite,
-                "未检测到显示器",
-                rect_f(inner_l, y, inner_r - inner_l, 56.0),
-                13.5,
-                WEIGHT_NORMAL,
-                pal.text_secondary,
-                DWRITE_TEXT_ALIGNMENT_CENTER,
-            );
-        } else {
-            for (idx, mon) in monitors.iter().enumerate() {
-                let has_contrast = show_contrast && mon.contrast.is_some();
-                let has_input = show_input && mon.input_source.is_some();
-                let mut row_h = 66.0f32;
-                if has_contrast {
-                    row_h += 34.0;
-                }
-                if has_input {
-                    row_h += 36.0;
-                }
-                let row_rect = rect_f(0.0, y, w, row_h);
-                row_rects.push((idx, row_rect));
-
-                // Header line: clean display name + clickable HDR badge ONLY when HDR is active
-                let is_hdr = mon.hdr_state == HdrState::Active;
-                draw_text(
-                    rt,
-                    dwrite,
-                    &mon.display_name,
-                    rect_f(inner_l, y, inner_r - inner_l - if is_hdr { 72.0 } else { 0.0 }, 22.0),
-                    14.0,
-                    WEIGHT_SEMIBOLD,
-                    pal.text_primary,
-                    ALIGN_LEFT,
-                );
-
-                if is_hdr {
-                    let badge_text = if mon.using_sdr { "HDR · SDR" } else { "HDR" };
-                    let badge_w = if mon.using_sdr { 66.0 } else { 42.0 };
-                    let badge_r = rect_f(inner_r - badge_w, y + 1.0, badge_w, 20.0);
-                    fill_rounded_rect(rt, badge_r, 4.0, pal.hdr_badge_bg);
-                    if hover == Some(HitRegion::HdrBadge(idx)) {
-                        stroke_rounded_rect(rt, badge_r, 4.0, 1.0, pal.hdr_badge_text);
-                    }
-                    draw_text(
-                        rt,
-                        dwrite,
-                        badge_text,
-                        badge_r,
-                        10.5,
-                        WEIGHT_MEDIUM,
-                        pal.hdr_badge_text,
-                        DWRITE_TEXT_ALIGNMENT_CENTER,
-                    );
-                    if mon.sdr_level.is_some() {
-                        hit_boxes.push(LayoutBox {
-                            rect: badge_r,
-                            region: HitRegion::HdrBadge(idx),
-                        });
-                    }
-                }
-
-                // Slider row: Fluent Sun icon + WinUI 3 Slider + tabular percentage
-                let sl_y = y + 30.0;
-                let sl_h = 32.0;
-                draw_fluent_icon(
-                    rt,
-                    dwrite,
-                    ICON_BRIGHTNESS,
-                    rect_f(inner_l - 4.0, sl_y, 24.0, sl_h),
-                    16.5,
-                    if mon.using_sdr {
-                        pal.hdr_badge_text
-                    } else {
-                        pal.text_primary
-                    },
-                );
-
-                let track_l = inner_l + 30.0;
-                let track_r = inner_r - 44.0;
-                let track_rect = D2D_RECT_F {
-                    left: track_l,
-                    top: sl_y,
-                    right: track_r,
-                    bottom: sl_y + sl_h,
-                };
-                let is_hov = hover == Some(HitRegion::BrightnessSlider(idx));
-                let is_drag = drag_info == Some((idx, false));
-                draw_fluent_slider(
-                    rt,
-                    track_rect,
-                    mon.brightness,
-                    is_hov,
-                    is_drag,
-                    &pal,
-                    if mon.using_sdr {
-                        Some(pal.hdr_badge_text)
-                    } else {
-                        None
-                    },
-                );
-                hit_boxes.push(LayoutBox {
-                    rect: D2D_RECT_F {
-                        left: track_l - 8.0,
-                        top: sl_y,
-                        right: track_r + 8.0,
-                        bottom: sl_y + sl_h,
-                    },
-                    region: HitRegion::BrightnessSlider(idx),
-                });
-                slider_tracks.push((idx, false, track_l, track_r));
-
-                draw_text(
-                    rt,
-                    dwrite,
-                    &format!("{}%", mon.brightness),
-                    rect_f(inner_r - 40.0, sl_y, 40.0, sl_h),
-                    14.0,
-                    WEIGHT_NORMAL,
-                    pal.text_primary,
-                    DWRITE_TEXT_ALIGNMENT_TRAILING,
-                );
-
-                // Optional Contrast slider
-                let mut extra_y = y + 66.0;
-                if let Some(c_val) = mon.contrast.filter(|_| has_contrast) {
-                    draw_fluent_icon(
-                        rt,
-                        dwrite,
-                        ICON_CONTRAST,
-                        rect_f(inner_l - 4.0, extra_y, 24.0, 28.0),
-                        15.0,
-                        pal.text_secondary,
-                    );
-                    let c_track = D2D_RECT_F {
-                        left: track_l,
-                        top: extra_y,
-                        right: track_r,
-                        bottom: extra_y + 28.0,
-                    };
-                    draw_fluent_slider(
-                        rt,
-                        c_track,
-                        c_val,
-                        hover == Some(HitRegion::ContrastSlider(idx)),
-                        drag_info == Some((idx, true)),
-                        &pal,
-                        Some(pal.text_secondary),
-                    );
-                    hit_boxes.push(LayoutBox {
-                        rect: D2D_RECT_F {
-                            left: track_l - 8.0,
-                            top: extra_y,
-                            right: track_r + 8.0,
-                            bottom: extra_y + 28.0,
-                        },
-                        region: HitRegion::ContrastSlider(idx),
-                    });
-                    slider_tracks.push((idx, true, track_l, track_r));
-                    draw_text(
-                        rt,
-                        dwrite,
-                        &format!("{}%", c_val),
-                        rect_f(inner_r - 40.0, extra_y, 40.0, 28.0),
-                        12.5,
-                        WEIGHT_NORMAL,
-                        pal.text_secondary,
-                        DWRITE_TEXT_ALIGNMENT_TRAILING,
-                    );
-                    extra_y += 34.0;
-                }
-
-                // Optional Input Source switcher
-                if let Some(cur_in) = mon.input_source.filter(|_| has_input) {
-                    let pill_w = 56.0;
-                    let gap = 6.0;
-                    let mut px = inner_l;
-                    for &(code, label) in COMMON_INPUTS.iter().take(5) {
-                        if px + pill_w > inner_r + 1.0 {
-                            break;
-                        }
-                        let pr = rect_f(px, extra_y + 4.0, pill_w, 24.0);
-                        let active = cur_in == code;
-                        let hov = hover == Some(HitRegion::InputPill(idx, code));
-                        let bg = if active {
-                            pal.accent
-                        } else if hov {
-                            pal.subtle_hover
-                        } else {
-                            pal.control_recessed
-                        };
-                        fill_rounded_rect(rt, pr, 4.0, bg);
-                        draw_text(
-                            rt,
-                            dwrite,
-                            label,
-                            pr,
-                            11.5,
-                            if active { WEIGHT_MEDIUM } else { WEIGHT_NORMAL },
-                            if active {
-                                pal.accent_text
-                            } else {
-                                pal.text_secondary
-                            },
-                            DWRITE_TEXT_ALIGNMENT_CENTER,
-                        );
-                        hit_boxes.push(LayoutBox {
-                            rect: pr,
-                            region: HitRegion::InputPill(idx, code),
-                        });
-                        px += pill_w + gap;
-                    }
-                }
-
-                y += row_h + 14.0;
-            }
-        }
-
-        // Bottom Footer Bar (quiet Win11 Quick Settings action strip)
-        let foot_cy = body_h + (FOOTER_H - 32.0) * 0.5;
-        let btn_sz = 32.0;
-        let btn_gap = 4.0;
-        let mut bx = w - PAD_X - btn_sz;
-
-        // Settings
-        let set_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
-        if hover == Some(HitRegion::FooterSettings) {
-            fill_rounded_rect(rt, set_r, 4.0, pal.subtle_hover);
-        }
-        draw_fluent_icon(rt, dwrite, ICON_SETTINGS, set_r, 15.0, pal.text_primary);
-        hit_boxes.push(LayoutBox {
-            rect: set_r,
-            region: HitRegion::FooterSettings,
-        });
-        bx -= btn_sz + btn_gap;
-
-        // Sleep displays
-        if show_sleep {
-            let slp_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
-            if hover == Some(HitRegion::FooterSleep) {
-                fill_rounded_rect(rt, slp_r, 4.0, pal.subtle_hover);
-            }
-            draw_fluent_icon(rt, dwrite, ICON_MOON, slp_r, 14.5, pal.text_primary);
-            hit_boxes.push(LayoutBox {
-                rect: slp_r,
-                region: HitRegion::FooterSleep,
-            });
-            bx -= btn_sz + btn_gap;
-        }
-
-        // Refresh displays
-        let ref_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
-        if hover == Some(HitRegion::FooterRefresh) {
-            fill_rounded_rect(rt, ref_r, 4.0, pal.subtle_hover);
-        }
-        draw_fluent_icon(rt, dwrite, ICON_REFRESH, ref_r, 14.5, pal.text_primary);
-        hit_boxes.push(LayoutBox {
-            rect: ref_r,
-            region: HitRegion::FooterRefresh,
-        });
-        bx -= btn_sz + btn_gap;
-
-        // Multi-monitor link (only when >1 display)
-        if monitors.len() > 1 {
-            let link_r = rect_f(bx, foot_cy, btn_sz, btn_sz);
-            let bg = if linked {
-                Some(pal.accent)
-            } else if hover == Some(HitRegion::FooterLink) {
-                Some(pal.subtle_hover)
-            } else {
-                None
-            };
-            if let Some(c) = bg {
-                fill_rounded_rect(rt, link_r, 4.0, c);
-            }
-            draw_fluent_icon(
-                rt,
-                dwrite,
-                ICON_LINK,
-                link_r,
-                14.5,
-                if linked {
-                    pal.accent_text
-                } else {
-                    pal.text_primary
-                },
-            );
-            hit_boxes.push(LayoutBox {
-                rect: link_r,
-                region: HitRegion::FooterLink,
-            });
-        }
-
-        // Left side of footer: silent unless hovering a button (shows quiet action label)
-        let status_label = match hover {
-            Some(HitRegion::FooterSettings) => Some("设置"),
-            Some(HitRegion::FooterSleep) => Some("关闭显示器"),
-            Some(HitRegion::FooterRefresh) => Some("刷新显示器"),
-            Some(HitRegion::FooterLink) => {
-                Some(if linked { "取消多屏联动" } else { "多屏亮度联动" })
-            }
-            _ => None,
-        };
-        if let Some(label) = status_label {
-            draw_text(
-                rt,
-                dwrite,
-                label,
-                rect_f(PAD_X, body_h, 160.0, FOOTER_H),
-                12.0,
-                WEIGHT_NORMAL,
-                pal.text_secondary,
-                ALIGN_LEFT,
-            );
-        }
-    });
-
-    st.hit_boxes = hit_boxes;
-    st.slider_tracks = slider_tracks;
-    st.row_rects = row_rects;
-
-    unsafe {
-        let _ = EndPaint(hwnd, &ps);
-    }
-}
-
 fn mouse_dip(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
     let px_x = (lparam.0 & 0xFFFF) as i16 as f32;
     let px_y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
-    let scale = dpi / 96.0;
-    (px_x / scale, px_y / scale)
+    (px_x / (dpi / 96.0), px_y / (dpi / 96.0))
 }
 
 fn slider_value_from_x(x: f32, left: f32, right: f32) -> u32 {
@@ -1041,7 +556,7 @@ unsafe extern "system" fn flyout_wnd_proc(
 
     match msg {
         WM_PAINT => {
-            paint_flyout(hwnd, st);
+            render::paint_flyout(hwnd, st);
             LRESULT(0)
         }
         WM_FLYOUT_VSYNC => {
@@ -1051,13 +566,13 @@ unsafe extern "system" fn flyout_wnd_proc(
         WM_ACTIVATE => {
             let state_code = (wparam.0 & 0xFFFF) as u32;
             if state_code == WA_INACTIVE && st.visible && st.anim_mode != AnimMode::Closing {
-                begin_close_anim(hwnd, st);
+                begin_close_anim(st);
             }
             LRESULT(0)
         }
         WM_KEYDOWN => {
             if wparam.0 as u16 == VK_ESCAPE.0 && st.visible {
-                begin_close_anim(hwnd, st);
+                begin_close_anim(st);
             }
             LRESULT(0)
         }

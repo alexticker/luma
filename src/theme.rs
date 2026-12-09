@@ -55,9 +55,6 @@ pub struct ThemePalette {
     pub subtle_hover: D2D1_COLOR_F,
     /// `NavigationViewItemBackgroundSelected`
     pub nav_selected_bg: D2D1_COLOR_F,
-    /// Win11 caption close button hover (`#C42B1C`)
-    pub close_hover_bg: D2D1_COLOR_F,
-    pub close_hover_fg: D2D1_COLOR_F,
     /// Danger action hover (schedule delete)
     pub danger_hover_bg: D2D1_COLOR_F,
     pub danger_text: D2D1_COLOR_F,
@@ -186,8 +183,6 @@ pub fn current_palette(mode: ThemeMode) -> ThemePalette {
             hdr_badge_text: rgba(255, 210, 96, 1.0),
             subtle_hover: rgba(255, 255, 255, 0.060),
             nav_selected_bg: rgba(255, 255, 255, 0.060),
-            close_hover_bg: rgba(196, 43, 28, 1.0),
-            close_hover_fg: rgba(255, 255, 255, 1.0),
             danger_hover_bg: rgba(232, 68, 58, 0.20),
             danger_text: rgba(255, 153, 164, 1.0),
             scrollbar: rgba(255, 255, 255, 0.32),
@@ -227,8 +222,6 @@ pub fn current_palette(mode: ThemeMode) -> ThemePalette {
             hdr_badge_text: rgba(168, 86, 0, 1.0),
             subtle_hover: rgba(0, 0, 0, 0.037),
             nav_selected_bg: rgba(0, 0, 0, 0.037),
-            close_hover_bg: rgba(196, 43, 28, 1.0),
-            close_hover_fg: rgba(255, 255, 255, 1.0),
             danger_hover_bg: rgba(196, 43, 28, 0.10),
             danger_text: rgba(196, 43, 28, 1.0),
             scrollbar: rgba(0, 0, 0, 0.28),

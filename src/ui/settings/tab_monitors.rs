@@ -1,0 +1,229 @@
+use super::controls::draw_stepper;
+use super::{Action, HitBox};
+use crate::config::AppConfig;
+use crate::monitor::{HdrState, MonitorSnapshot};
+use crate::theme::ThemePalette;
+use crate::ui::d2d::{
+    ALIGN_LEFT, ICON_MONITOR, WEIGHT_MEDIUM, WEIGHT_NORMAL, WEIGHT_SEMIBOLD, draw_fluent_button,
+    draw_fluent_card, draw_fluent_icon, draw_fluent_toggle_with_label, draw_text,
+    fill_rounded_rect, rect_f,
+};
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_ALIGNMENT_CENTER, IDWriteFactory};
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_monitors(
+    rt: &ID2D1DCRenderTarget,
+    dwrite: &IDWriteFactory,
+    cx: f32,
+    mut y: f32,
+    cw: f32,
+    cfg: &AppConfig,
+    monitors: &[MonitorSnapshot],
+    hover: &Option<Action>,
+    pal: &ThemePalette,
+    hit_boxes: &mut Vec<HitBox>,
+) -> f32 {
+    draw_text(
+        rt,
+        dwrite,
+        "显示器",
+        rect_f(cx, y, cw - 110.0, 38.0),
+        28.0,
+        WEIGHT_SEMIBOLD,
+        pal.text_primary,
+        ALIGN_LEFT,
+    );
+    let ref_r = rect_f(cx + cw - 92.0, y + 3.0, 92.0, 32.0);
+    draw_fluent_button(
+        rt,
+        dwrite,
+        ref_r,
+        "重新扫描",
+        false,
+        hover.as_ref() == Some(&Action::RefreshMonitors),
+        pal,
+    );
+    hit_boxes.push(HitBox {
+        rect: ref_r,
+        action: Action::RefreshMonitors,
+    });
+    y += 54.0;
+
+    if monitors.is_empty() {
+        let er = rect_f(cx, y, cw, 68.0);
+        draw_fluent_card(rt, er, false, pal);
+        draw_text(
+            rt,
+            dwrite,
+            "未检测到显示器",
+            er,
+            13.5,
+            WEIGHT_NORMAL,
+            pal.text_secondary,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+        );
+        return y + 76.0;
+    }
+
+    for mon in monitors {
+        let ov = cfg.override_for(&mon.key);
+        let card_h = 160.0;
+        let cr = rect_f(cx, y, cw, card_h);
+        draw_fluent_card(rt, cr, false, pal);
+
+        draw_fluent_icon(
+            rt,
+            dwrite,
+            ICON_MONITOR,
+            rect_f(cx + 16.0, y + 18.0, 24.0, 24.0),
+            18.0,
+            pal.text_primary,
+        );
+        let name_line = if mon.is_primary {
+            format!("{} · 主显示器", mon.display_name)
+        } else {
+            mon.display_name.clone()
+        };
+        draw_text(
+            rt,
+            dwrite,
+            &name_line,
+            rect_f(cx + 52.0, y + 14.0, cw - 130.0, 22.0),
+            14.5,
+            WEIGHT_SEMIBOLD,
+            pal.text_primary,
+            ALIGN_LEFT,
+        );
+        let hdr_label = match mon.hdr_state {
+            HdrState::Active => "HDR 已开启",
+            HdrState::Supported => "支持 HDR",
+            HdrState::Unsupported => "SDR",
+        };
+        draw_text(
+            rt,
+            dwrite,
+            &format!("{} · {}", mon.backend_badge(), hdr_label),
+            rect_f(cx + 52.0, y + 36.0, cw - 130.0, 18.0),
+            12.0,
+            WEIGHT_NORMAL,
+            pal.text_secondary,
+            ALIGN_LEFT,
+        );
+
+        let pct_r = rect_f(cr.right - 72.0, y + 18.0, 56.0, 26.0);
+        fill_rounded_rect(rt, pct_r, 4.0, pal.control_recessed);
+        draw_text(
+            rt,
+            dwrite,
+            &format!("{}%", mon.brightness),
+            pct_r,
+            13.0,
+            WEIGHT_MEDIUM,
+            pal.text_primary,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+        );
+
+        let r2_y = y + 72.0;
+        draw_text(
+            rt,
+            dwrite,
+            "最低亮度",
+            rect_f(cx + 20.0, r2_y, 64.0, 30.0),
+            13.0,
+            WEIGHT_NORMAL,
+            pal.text_secondary,
+            ALIGN_LEFT,
+        );
+        draw_stepper(
+            rt,
+            dwrite,
+            cx + 88.0,
+            r2_y,
+            &format!("{}%", ov.min_brightness),
+            Action::MonitorMinDelta(mon.key.clone(), -5),
+            Action::MonitorMinDelta(mon.key.clone(), 5),
+            hover,
+            pal,
+            hit_boxes,
+        );
+
+        draw_text(
+            rt,
+            dwrite,
+            "最高亮度",
+            rect_f(cx + 220.0, r2_y, 64.0, 30.0),
+            13.0,
+            WEIGHT_NORMAL,
+            pal.text_secondary,
+            ALIGN_LEFT,
+        );
+        draw_stepper(
+            rt,
+            dwrite,
+            cx + 288.0,
+            r2_y,
+            &format!("{}%", ov.max_brightness),
+            Action::MonitorMaxDelta(mon.key.clone(), -5),
+            Action::MonitorMaxDelta(mon.key.clone(), 5),
+            hover,
+            pal,
+            hit_boxes,
+        );
+
+        let r3_y = y + 118.0;
+        draw_text(
+            rt,
+            dwrite,
+            "HDR 时调节 SDR 亮度",
+            rect_f(cx + 20.0, r3_y, 160.0, 24.0),
+            13.0,
+            WEIGHT_NORMAL,
+            pal.text_primary,
+            ALIGN_LEFT,
+        );
+        let sdr_act = Action::MonitorToggleSdr(mon.key.clone());
+        let sdr_tr = rect_f(cx + 216.0, r3_y + 2.0, 40.0, 20.0);
+        draw_fluent_toggle_with_label(
+            rt,
+            dwrite,
+            sdr_tr,
+            ov.use_sdr_when_hdr,
+            hover.as_ref() == Some(&sdr_act),
+            pal,
+        );
+        hit_boxes.push(HitBox {
+            rect: rect_f(cx + 180.0, r3_y - 4.0, 82.0, 32.0),
+            action: sdr_act,
+        });
+
+        draw_text(
+            rt,
+            dwrite,
+            "隐藏此显示器",
+            rect_f(cr.right - 196.0, r3_y, 100.0, 24.0),
+            13.0,
+            WEIGHT_NORMAL,
+            pal.text_primary,
+            ALIGN_LEFT,
+        );
+        let hid_act = Action::MonitorToggleHidden(mon.key.clone());
+        let hid_tr = rect_f(cr.right - 56.0, r3_y + 2.0, 40.0, 20.0);
+        draw_fluent_toggle_with_label(
+            rt,
+            dwrite,
+            hid_tr,
+            ov.hidden,
+            hover.as_ref() == Some(&hid_act),
+            pal,
+        );
+        hit_boxes.push(HitBox {
+            rect: rect_f(cr.right - 92.0, r3_y - 4.0, 82.0, 32.0),
+            action: hid_act,
+        });
+
+        y += card_h + 8.0;
+    }
+
+    y
+}
