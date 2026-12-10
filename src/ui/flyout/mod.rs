@@ -8,7 +8,7 @@ use anim::{
 use crate::config::{AppConfig, Language};
 use crate::monitor::MonitorSnapshot;
 use crate::theme::ThemePalette;
-use crate::ui::d2d::{D2dCanvas, apply_win11_backdrop, hit_test};
+use crate::ui::d2d::{D2dCanvas, apply_win11_backdrop, hit_test, monitor_dpi};
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -28,9 +28,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
     RegisterClassExW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WA_INACTIVE, WM_ACTIVATE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_core::w;
 
@@ -230,7 +230,7 @@ impl FlyoutWindow {
 
     pub fn show_near(&mut self, anchor: Option<RECT>) {
         let st = unsafe { &mut *self.state };
-        let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(self.hwnd, st, anchor);
+        let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(st, anchor);
         let slide_offset = (42.0 * scale).round();
 
         let (start_y, start_alpha) = if st.visible && st.anim_mode == AnimMode::Closing {
@@ -282,7 +282,7 @@ impl FlyoutWindow {
 
     fn reposition_only(&self) {
         let st = unsafe { &mut *self.state };
-        let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(self.hwnd, st, None);
+        let (x, target_y, px_w, px_h, scale) = compute_flyout_placement(st, None);
         st.anim_x = x;
         st.anim_to_y = target_y as f32;
         st.anim_cur_y = target_y as f32;
@@ -462,7 +462,6 @@ fn compute_flyout_height_dip(st: &FlyoutState) -> f32 {
 }
 
 fn compute_flyout_placement(
-    hwnd: HWND,
     st: &FlyoutState,
     anchor: Option<RECT>,
 ) -> (i32, i32, i32, i32, f32) {
@@ -485,7 +484,7 @@ fn compute_flyout_placement(
     }
     let work = mi.rcWork;
 
-    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let dpi = monitor_dpi(hmon);
     let scale = dpi as f32 / 96.0;
     let dip_h = compute_flyout_height_dip(st);
     let px_w = (FLYOUT_WIDTH_DIP * scale).round() as i32;
@@ -560,6 +559,12 @@ unsafe extern "system" fn flyout_wnd_proc(
     match msg {
         WM_PAINT => {
             render::paint_flyout(hwnd, st);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             LRESULT(0)
         }
         WM_FLYOUT_VSYNC => {

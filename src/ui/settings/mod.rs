@@ -14,7 +14,7 @@ use crate::theme::{ThemePalette, current_palette};
 use crate::ui::d2d::{
     ALIGN_LEFT, D2dCanvas, ICON_CLOCK, ICON_KEYBOARD, ICON_MONITOR, ICON_SETTINGS, WEIGHT_MEDIUM,
     WEIGHT_NORMAL, apply_win11_backdrop, draw_app_icon, draw_fluent_icon, draw_text,
-    fill_rounded_rect, hit_test, rect_f,
+    fill_rounded_rect, hit_test, monitor_dpi, rect_f,
 };
 use crate::ui::vsync::VsyncDriver;
 use crate::updater::UpdateState;
@@ -27,8 +27,9 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromPoint, PAINTSTRUCT, ScreenToClient,
+    BeginPaint, EndPaint, GetMonitorInfoW, HBRUSH, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT,
+    ScreenToClient,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -39,14 +40,16 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTCAPTION, HTCLIENT, HTTOP, HWND_TOP, IDC_ARROW,
+    GWL_STYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTTOP,
+    HWND_TOP, IDC_ARROW,
     LoadCursorW, LoadIconW, MINMAXINFO, NCCALCSIZE_PARAMS, PostMessageW, RegisterClassExW,
-    SM_CXPADDEDBORDER, SM_CYFRAME, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_CAPTURECHANGED, WM_CLOSE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCHITTEST, WM_PAINT,
-    WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION, WS_EX_APPWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
+    SM_CXPADDEDBORDER, SM_CYFRAME, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCCREATE, WM_NCHITTEST, WM_PAINT, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION,
+    WS_EX_APPWINDOW, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 use windows_core::{PCWSTR, w};
 use windows_numerics::Matrix3x2;
@@ -126,6 +129,7 @@ struct SettingsState {
     hit_boxes: Vec<HitBox>,
     tracking_mouse: bool,
     visible: bool,
+    last_dpi: u32,
     anim: SettingsAnim,
     vsync: Option<VsyncDriver>,
 }
@@ -174,6 +178,22 @@ impl SettingsWindow {
             let _ = RegisterClassExW(&wc);
         }
 
+        let hmon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = GetMonitorInfoW(hmon, &mut mi);
+        }
+        let work = mi.rcWork;
+        let init_dpi = monitor_dpi(hmon);
+        let scale = init_dpi as f32 / 96.0;
+        let px_w = (WIN_W_DIP * scale).round() as i32;
+        let px_h = (WIN_H_DIP * scale).round() as i32;
+        let x = work.left + ((work.right - work.left) - px_w) / 2;
+        let y = work.top + ((work.bottom - work.top) - px_h) / 2;
+
         let canvas = D2dCanvas::new().ok()?;
         let state = Box::into_raw(Box::new(SettingsState {
             owner_hwnd,
@@ -191,25 +211,10 @@ impl SettingsWindow {
             hit_boxes: Vec::new(),
             tracking_mouse: false,
             visible: false,
+            last_dpi: init_dpi,
             anim: SettingsAnim::new(Tab::General),
             vsync: None,
         }));
-
-        let hmon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
-        let mut mi = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            let _ = GetMonitorInfoW(hmon, &mut mi);
-        }
-        let work = mi.rcWork;
-        let dpi = unsafe { GetDpiForWindow(owner_hwnd) }.max(96) as f32;
-        let scale = dpi / 96.0;
-        let px_w = (WIN_W_DIP * scale).round() as i32;
-        let px_h = (WIN_H_DIP * scale).round() as i32;
-        let x = work.left + ((work.right - work.left) - px_w) / 2;
-        let y = work.top + ((work.bottom - work.top) - px_h) / 2;
 
         let hwnd = unsafe {
             CreateWindowExW(
@@ -284,6 +289,46 @@ impl SettingsWindow {
         }
         if theme_changed {
             apply_win11_backdrop(self.hwnd, palette.is_dark, false);
+        }
+        // If display scaling changed while Settings was hidden, rescale frame proportionally
+        let hmon = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let cur_dpi = monitor_dpi(hmon);
+        if cur_dpi != st.last_dpi && !is_window_maximized(self.hwnd) {
+            let mut wr = RECT::default();
+            let mut mi = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            unsafe {
+                let _ = GetWindowRect(self.hwnd, &mut wr);
+                let _ = GetMonitorInfoW(hmon, &mut mi);
+            }
+            let ratio = cur_dpi as f32 / st.last_dpi.max(96) as f32;
+            let work = mi.rcWork;
+            let work_w = (work.right - work.left).max(400);
+            let work_h = (work.bottom - work.top).max(300);
+            let new_w = (((wr.right - wr.left) as f32 * ratio).round() as i32).clamp(
+                (720.0 * cur_dpi as f32 / 96.0).round() as i32,
+                work_w,
+            );
+            let new_h = (((wr.bottom - wr.top) as f32 * ratio).round() as i32).clamp(
+                (480.0 * cur_dpi as f32 / 96.0).round() as i32,
+                work_h,
+            );
+            let new_x = work.left + (work_w - new_w) / 2;
+            let new_y = work.top + (work_h - new_h) / 2;
+            st.last_dpi = cur_dpi;
+            unsafe {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    None,
+                    new_x,
+                    new_y,
+                    new_w,
+                    new_h,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
@@ -818,6 +863,26 @@ unsafe extern "system" fn settings_wnd_proc(
         }
         WM_SIZE => {
             unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam.0 & 0xFFFF) as u32;
+            if new_dpi >= 96 {
+                st.last_dpi = new_dpi;
+            }
+            let suggested = unsafe { &*(lparam.0 as *const RECT) };
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
             LRESULT(0)

@@ -33,9 +33,10 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC, HGDIOBJ, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC, HGDIOBJ, HMONITOR, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_core::{BOOL, PCWSTR, w};
 
 pub const WEIGHT_NORMAL: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_NORMAL;
@@ -44,6 +45,20 @@ pub const WEIGHT_SEMIBOLD: DWRITE_FONT_WEIGHT = DWRITE_FONT_WEIGHT_SEMI_BOLD;
 pub const ALIGN_LEFT: DWRITE_TEXT_ALIGNMENT = DWRITE_TEXT_ALIGNMENT_LEADING;
 
 const APP_ICON_48_BGRA: &[u8] = include_bytes!("../../../assets/luma_48_bgra.bin");
+
+/// Queries the effective DPI of a specific monitor (handles mixed-DPI multi-monitor setups cleanly).
+pub fn monitor_dpi(hmon: HMONITOR) -> u32 {
+    let mut dpi_x: u32 = 96;
+    let mut dpi_y: u32 = 96;
+    unsafe {
+        if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y).is_ok()
+            && dpi_x >= 96
+        {
+            return dpi_x;
+        }
+    }
+    96
+}
 
 /// Applies native Windows 11 rounded corners, dark/light DWM chrome, and Acrylic (`acrylic=true`)
 /// or Mica (`acrylic=false`), extending the glass sheet across the full client frame.

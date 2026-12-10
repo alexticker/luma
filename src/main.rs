@@ -22,6 +22,7 @@ use tray::{
     CMD_TOGGLE_LINK, TrayIcon, WM_LUMA_TRAY,
 };
 use ui::context_menu::FluentContextMenu;
+use ui::d2d::monitor_dpi;
 use ui::flyout::{
     FLYOUT_ACT_OPEN_SETTINGS, FLYOUT_ACT_REFRESH, FLYOUT_ACT_SLEEP_DISPLAYS,
     FLYOUT_ACT_TOGGLE_LINK, FlyoutWindow, WM_FLYOUT_ACTION, WM_FLYOUT_SET_BRIGHTNESS,
@@ -33,7 +34,10 @@ use ui::settings::{
 };
 use updater::{UpdateManager, WM_LUMA_UPDATE_RELAUNCH, WM_LUMA_UPDATE_STATE};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    MONITOR_DEFAULTTOPRIMARY, MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromRect,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -50,8 +54,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
     GetWindowLongPtrW, KillTimer, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, TranslateMessage, WM_COMMAND,
-    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_MBUTTONUP,
-    WM_NCCREATE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_POPUP,
+    WM_CONTEXTMENU, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY,
+    WM_MBUTTONUP, WM_NCCREATE, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW,
+    WS_POPUP,
 };
 use windows_core::w;
 
@@ -80,12 +85,23 @@ struct AppState {
 }
 
 impl AppState {
+    fn tray_dpi(&self) -> u32 {
+        let hmon = unsafe {
+            if let Some(rc) = self.tray.icon_rect() {
+                MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)
+            }
+        };
+        monitor_dpi(hmon)
+    }
+
     fn sync_ui(&mut self) {
         let pal = current_palette(self.cfg.theme_mode);
         let vis = self.monitors.visible_snapshots();
         let all = self.monitors.snapshots();
         let primary_b = self.monitors.primary_brightness();
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
+        let dpi = self.tray_dpi();
 
         let s = i18n::strings(self.cfg.language);
         let tip = if let Some(first) = vis.first() {
@@ -354,7 +370,7 @@ unsafe extern "system" fn host_wnd_proc(
 
     // Handle Explorer restart -> re-register tray icon automatically
     if msg == app.tray.msg_taskbar_created && app.tray.msg_taskbar_created != 0 {
-        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+        let dpi = app.tray_dpi();
         app.tray.add(
             app.monitors.primary_brightness(),
             system_taskbar_light_theme(),
@@ -442,7 +458,7 @@ unsafe extern "system" fn host_wnd_proc(
                 app.monitors
                     .set_brightness_optimistic(&mon.key, val, app.cfg.linked_sliders);
                 let pal = current_palette(app.cfg.theme_mode);
-                let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                let dpi = app.tray_dpi();
                 let pb = app.monitors.primary_brightness();
                 app.tray
                     .update(pb, pal.taskbar_light, dpi, &format!("Luma · {}%", pb));
@@ -536,7 +552,7 @@ unsafe extern "system" fn host_wnd_proc(
                         app.scheduler.cancel_transition();
                         let pb = app.monitors.offset_all_optimistic(app.cfg.hotkey_step.max(1));
                         let pal = current_palette(app.cfg.theme_mode);
-                        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                        let dpi = app.tray_dpi();
                         app.tray
                             .update(pb, pal.taskbar_light, dpi, &format!("Luma · {}%", pb));
                         app.sync_ui();
@@ -545,7 +561,7 @@ unsafe extern "system" fn host_wnd_proc(
                         app.scheduler.cancel_transition();
                         let pb = app.monitors.offset_all_optimistic(-app.cfg.hotkey_step.max(1));
                         let pal = current_palette(app.cfg.theme_mode);
-                        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                        let dpi = app.tray_dpi();
                         app.tray
                             .update(pb, pal.taskbar_light, dpi, &format!("Luma · {}%", pb));
                         app.sync_ui();
@@ -586,13 +602,14 @@ unsafe extern "system" fn host_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_SETTINGCHANGE => {
-            // Live sync when user switches Windows Dark/Light mode or Accent Color
+        WM_SETTINGCHANGE | WM_DPICHANGED => {
+            // Live sync when user switches Windows Dark/Light mode, Accent Color, or Display DPI
             app.sync_ui();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DEVICECHANGE => {
-            // Debounced re-enumeration after display hotplug/mode change
+            // Immediately refresh DPI-sensitive UI and debounce monitor re-enumeration
+            app.sync_ui();
             app.monitors.send(MonitorCommand::RefreshDebounced(900));
             LRESULT(0)
         }

@@ -8,7 +8,7 @@ use crate::tray::{
 use crate::ui::d2d::{
     ALIGN_LEFT, D2dCanvas, ICON_BRIGHTNESS, ICON_CHECKMARK, ICON_DOWNLOAD, ICON_LINK, ICON_MOON,
     ICON_POWER, ICON_REFRESH, ICON_SETTINGS, WEIGHT_NORMAL, apply_win11_backdrop, draw_fluent_icon,
-    draw_text, fill_rect, fill_rounded_rect, hit_test, rect_f,
+    draw_text, fill_rect, fill_rounded_rect, hit_test, monitor_dpi, rect_f,
 };
 use crate::ui::vsync::{VsyncDriver, ease_out_fluent, exp_damp_factor, lerp};
 use std::mem::size_of;
@@ -31,8 +31,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, PostMessageW,
     RegisterClassExW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_core::w;
 
@@ -263,7 +264,7 @@ impl FluentContextMenu {
             let _ = GetMonitorInfoW(hmon, &mut mi);
         }
         let work = mi.rcWork;
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
+        let dpi = monitor_dpi(hmon) as f32;
         let scale = dpi / 96.0;
         let menu_w = if s.locale == Locale::EnUs {
             if available_update.is_some() {
@@ -571,6 +572,12 @@ unsafe extern "system" fn menu_wnd_proc(
     match msg {
         WM_PAINT => {
             paint_menu(hwnd, st);
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             LRESULT(0)
         }
         WM_MENU_VSYNC => {
