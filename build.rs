@@ -11,7 +11,7 @@ fn main() {
             res.set_icon("assets/luma.ico");
         }
         res.set("ProductName", "Luma");
-        res.set("FileDescription", "Luma — Native Windows 11 Display Brightness Control");
+        res.set("FileDescription", "Luma");
         res.set("LegalCopyright", "Copyright (c) 2026 alexticker");
         res.compile().expect("Failed to compile Windows resources");
     }

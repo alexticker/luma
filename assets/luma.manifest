@@ -6,7 +6,7 @@
     name="alexticker.Luma"
     type="win32"
   />
-  <description>Luma — Native Windows 11 Display Brightness Control</description>
+  <description>Luma</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity
