@@ -62,6 +62,7 @@
 - **Multi-Monitor Controls**: Per-display minimum/maximum brightness limits, monitor visibility toggles, linked brightness adjustment, and mouse-wheel control.
 - **Time-of-Day Scheduling**: Automatic brightness rules with optional smooth transitions and startup catch-up.
 - **Global Hotkeys**: Configurable keyboard shortcuts via Win32 `RegisterHotKey` (brightness up/down, toggle flyout, turn displays off).
+- **Accessibility.** Windows UI Automation exposes the settings window, brightness panel, and tray menu. In settings and the brightness panel, use **Tab** or **Shift + Tab** to move between controls, **Enter** or **Space** to activate buttons, and the arrow keys to adjust sliders.
 - **Single Executable & Self-Update**: Standalone Windows `.exe` for both **x64** and **ARM64** built with Rust and `windows-rs`, with built-in SHA-256 verified updates.
 
 ## Download
