@@ -1,3 +1,4 @@
+mod accessibility;
 mod anim;
 mod render;
 
@@ -88,6 +89,7 @@ pub(super) struct FlyoutState {
     invert_scroll: bool,
     visible: bool,
     last_hidden_at: Instant,
+    focus: Option<HitRegion>,
     pub hover_region: Option<HitRegion>,
     pub drag: Option<DragState>,
     pub hit_boxes: Vec<LayoutBox>,
@@ -145,6 +147,7 @@ impl FlyoutWindow {
             invert_scroll: cfg.invert_scroll,
             visible: false,
             last_hidden_at: Instant::now() - Duration::from_secs(5),
+            focus: None,
             hover_region: None,
             drag: None,
             hit_boxes: Vec::new(),
@@ -239,6 +242,7 @@ impl FlyoutWindow {
             (target_y as f32 + slide_offset, 0.0)
         };
 
+        st.focus = None;
         st.visible = true;
         st.anim_mode = AnimMode::Opening;
         st.anim_started = Instant::now();
@@ -527,12 +531,74 @@ fn slider_value_from_x(x: f32, left: f32, right: f32) -> u32 {
     (frac * 100.0).round() as u32
 }
 
+fn set_level(hwnd: HWND, st: &mut FlyoutState, idx: usize, contrast: bool, val: u32) {
+    let Some(mon) = st.monitors.get_mut(idx) else { return };
+    if contrast {
+        if mon.contrast == Some(val) {
+            return;
+        }
+        mon.contrast = Some(val);
+        send_owner(st, WM_FLYOUT_SET_CONTRAST, idx, val as isize);
+    } else {
+        let delta = val as i32 - mon.brightness as i32;
+        if delta == 0 {
+            return;
+        }
+        mon.brightness = val;
+        if st.linked {
+            for (i, other) in st.monitors.iter_mut().enumerate() {
+                if i != idx && other.is_controllable() {
+                    other.brightness = (other.brightness as i32 + delta).clamp(0, 100) as u32;
+                }
+            }
+        }
+        send_owner(st, WM_FLYOUT_SET_BRIGHTNESS, idx, val as isize);
+    }
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+fn activate(hwnd: HWND, st: &mut FlyoutState, region: HitRegion) {
+    match region {
+        HitRegion::HdrBadge(idx) => {
+            send_owner(st, WM_FLYOUT_TOGGLE_SDR, idx, 0);
+        }
+        HitRegion::InputPill(idx, code) => {
+            if let Some(mon) = st.monitors.get_mut(idx) {
+                mon.input_source = Some(code);
+            }
+            send_owner(st, WM_FLYOUT_SET_INPUT, idx, code as isize);
+            unsafe {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+        }
+        HitRegion::FooterLink => {
+            send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_TOGGLE_LINK, 0);
+        }
+        HitRegion::FooterRefresh => {
+            send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_REFRESH, 0);
+        }
+        HitRegion::FooterSleep => {
+            hide_immediate(hwnd, st);
+            send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_SLEEP_DISPLAYS, 0);
+        }
+        HitRegion::FooterSettings => {
+            send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_OPEN_SETTINGS, 0);
+        }
+
+        HitRegion::BrightnessSlider(_) | HitRegion::ContrastSlider(_) => {}
+    }
+}
 unsafe extern "system" fn flyout_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(result) = crate::uia::message(hwnd, msg, wparam, lparam) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         let cs = unsafe {
             &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW)
@@ -557,6 +623,10 @@ unsafe extern "system" fn flyout_wnd_proc(
     let st = unsafe { &mut *ptr };
 
     match msg {
+        crate::uia::ACTION => {
+            accessibility::dispatch(hwnd, st);
+            LRESULT(0)
+        }
         WM_PAINT => {
             render::paint_flyout(hwnd, st);
             LRESULT(0)
@@ -579,6 +649,9 @@ unsafe extern "system" fn flyout_wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN => {
+            if accessibility::keyboard(hwnd, st, wparam.0) {
+                return LRESULT(0);
+            }
             if wparam.0 as u16 == VK_ESCAPE.0 && st.visible {
                 begin_close_anim(st);
             }
@@ -601,34 +674,7 @@ unsafe extern "system" fn flyout_wnd_proc(
 
             if let Some(ref drag) = st.drag {
                 let val = slider_value_from_x(mx, drag.track_left, drag.track_right);
-                let idx = drag.monitor_idx;
-                let is_c = drag.is_contrast;
-                if let Some(mon) = st.monitors.get_mut(idx) {
-                    if is_c {
-                        if mon.contrast != Some(val) {
-                            mon.contrast = Some(val);
-                            send_owner(st, WM_FLYOUT_SET_CONTRAST, idx, val as isize);
-                            unsafe {
-                                let _ = InvalidateRect(Some(hwnd), None, false);
-                            }
-                        }
-                    } else if mon.brightness != val {
-                        let delta = val as i32 - mon.brightness as i32;
-                        mon.brightness = val;
-                        if st.linked {
-                            for (i, other) in st.monitors.iter_mut().enumerate() {
-                                if i != idx && other.is_controllable() {
-                                    other.brightness =
-                                        (other.brightness as i32 + delta).clamp(0, 100) as u32;
-                                }
-                            }
-                        }
-                        send_owner(st, WM_FLYOUT_SET_BRIGHTNESS, idx, val as isize);
-                        unsafe {
-                            let _ = InvalidateRect(Some(hwnd), None, false);
-                        }
-                    }
-                }
+                set_level(hwnd, st, drag.monitor_idx, drag.is_contrast, val);
                 return LRESULT(0);
             }
 
@@ -665,88 +711,34 @@ unsafe extern "system" fn flyout_wnd_proc(
                 .find(|b| hit_test(b.rect, mx, my))
                 .map(|b| b.region.clone());
 
-            match clicked {
-                Some(HitRegion::BrightnessSlider(idx)) => {
-                    if let Some(&(_, _, left, right)) =
-                        st.slider_tracks.iter().find(|t| t.0 == idx && !t.1)
-                    {
-                        let val = slider_value_from_x(mx, left, right);
-                        st.drag = Some(DragState {
-                            monitor_idx: idx,
-                            is_contrast: false,
-                            track_left: left,
-                            track_right: right,
-                        });
-                        unsafe {
-                            SetCapture(hwnd);
-                        }
-                        if let Some(mon) = st.monitors.get_mut(idx) {
-                            let delta = val as i32 - mon.brightness as i32;
-                            mon.brightness = val;
-                            if st.linked {
-                                for (i, other) in st.monitors.iter_mut().enumerate() {
-                                    if i != idx && other.is_controllable() {
-                                        other.brightness =
-                                            (other.brightness as i32 + delta).clamp(0, 100) as u32;
-                                    }
-                                }
+            st.focus = None;
+            if let Some(region) = clicked {
+                match region {
+                    HitRegion::BrightnessSlider(idx) | HitRegion::ContrastSlider(idx) => {
+                        let contrast = matches!(region, HitRegion::ContrastSlider(_));
+                        if let Some(&(_, _, left, right)) =
+                            st.slider_tracks.iter().find(|t| t.0 == idx && t.1 == contrast)
+                        {
+                            st.drag = Some(DragState {
+                                monitor_idx: idx,
+                                is_contrast: contrast,
+                                track_left: left,
+                                track_right: right,
+                            });
+                            unsafe {
+                                SetCapture(hwnd);
                             }
-                        }
-                        send_owner(st, WM_FLYOUT_SET_BRIGHTNESS, idx, val as isize);
-                        unsafe {
-                            let _ = InvalidateRect(Some(hwnd), None, false);
-                        }
-                    }
-                }
-                Some(HitRegion::ContrastSlider(idx)) => {
-                    if let Some(&(_, _, left, right)) =
-                        st.slider_tracks.iter().find(|t| t.0 == idx && t.1)
-                    {
-                        let val = slider_value_from_x(mx, left, right);
-                        st.drag = Some(DragState {
-                            monitor_idx: idx,
-                            is_contrast: true,
-                            track_left: left,
-                            track_right: right,
-                        });
-                        unsafe {
-                            SetCapture(hwnd);
-                        }
-                        if let Some(mon) = st.monitors.get_mut(idx) {
-                            mon.contrast = Some(val);
-                        }
-                        send_owner(st, WM_FLYOUT_SET_CONTRAST, idx, val as isize);
-                        unsafe {
-                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            set_level(
+                                hwnd,
+                                st,
+                                idx,
+                                contrast,
+                                slider_value_from_x(mx, left, right),
+                            );
                         }
                     }
+                    _ => activate(hwnd, st, region),
                 }
-                Some(HitRegion::HdrBadge(idx)) => {
-                    send_owner(st, WM_FLYOUT_TOGGLE_SDR, idx, 0);
-                }
-                Some(HitRegion::InputPill(idx, code)) => {
-                    if let Some(mon) = st.monitors.get_mut(idx) {
-                        mon.input_source = Some(code);
-                    }
-                    send_owner(st, WM_FLYOUT_SET_INPUT, idx, code as isize);
-                    unsafe {
-                        let _ = InvalidateRect(Some(hwnd), None, false);
-                    }
-                }
-                Some(HitRegion::FooterLink) => {
-                    send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_TOGGLE_LINK, 0);
-                }
-                Some(HitRegion::FooterRefresh) => {
-                    send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_REFRESH, 0);
-                }
-                Some(HitRegion::FooterSleep) => {
-                    hide_immediate(hwnd, st);
-                    send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_SLEEP_DISPLAYS, 0);
-                }
-                Some(HitRegion::FooterSettings) => {
-                    send_owner(st, WM_FLYOUT_ACTION, FLYOUT_ACT_OPEN_SETTINGS, 0);
-                }
-                None => {}
             }
             LRESULT(0)
         }

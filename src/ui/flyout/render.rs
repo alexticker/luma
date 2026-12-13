@@ -33,6 +33,7 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
     let show_contrast = st.show_contrast;
     let show_input = st.show_input_source;
     let show_sleep = st.show_sleep_button;
+    let focus = st.focus.clone();
     let hover = st.hover_region.clone();
     let drag_info = st.drag.as_ref().map(|d| (d.monitor_idx, d.is_contrast));
 
@@ -339,7 +340,10 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
             });
         }
 
-        let status_label = match hover {
+        if let Some(hit) = hit_boxes.iter().find(|h| Some(&h.region) == focus.as_ref()) {
+            stroke_rounded_rect(rt, hit.rect, 4., 1.5, pal.text_primary);
+        }
+        let status_label = match hover.or(focus.clone()) {
             Some(HitRegion::FooterSettings) => Some(s.menu_settings),
             Some(HitRegion::FooterSleep) => Some(s.menu_turn_off),
             Some(HitRegion::FooterRefresh) => Some(s.menu_refresh),
@@ -363,6 +367,7 @@ pub fn paint_flyout(hwnd: HWND, st: &mut FlyoutState) {
     });
 
     st.hit_boxes = hit_boxes;
+    super::accessibility::publish(hwnd, dpi, st);
     st.slider_tracks = slider_tracks;
     st.row_rects = row_rects;
 
