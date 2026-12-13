@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod uia;
 mod config;
 mod hotkeys;
 mod i18n;

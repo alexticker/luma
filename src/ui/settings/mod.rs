@@ -1,3 +1,4 @@
+mod accessibility;
 mod anim;
 mod controls;
 mod tab_general;
@@ -123,6 +124,7 @@ struct SettingsState {
     tab: Tab,
     scroll_y: f32,
     max_scroll: f32,
+    focus: Option<Action>,
     hover: Option<Action>,
     pressed: Option<Action>,
     recording_hotkey: Option<usize>,
@@ -205,6 +207,7 @@ impl SettingsWindow {
             tab: Tab::General,
             scroll_y: 0.0,
             max_scroll: 0.0,
+            focus: None,
             hover: None,
             pressed: None,
             recording_hotkey: None,
@@ -442,6 +445,7 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
     let mut viewport_h = 540.0f32;
     let mut any_anim = st.anim.page_entering;
 
+    let focus = st.focus.clone();
     let anim_ref = &mut st.anim;
 
     st.canvas.render(hdc, px_w, px_h, dpi, |rt, dwrite, _stroke, w, h| {
@@ -524,6 +528,9 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
             pal.accent,
         );
 
+        if let Some(hit) = hit_boxes.iter().find(|h| Some(&h.action) == focus.as_ref()) {
+            crate::ui::d2d::stroke_rounded_rect(rt, hit.rect, 4., 1.5, pal.text_primary);
+        }
         // 3. Right Content Pane with WinUI 3 EntranceNavigationTransitionInfo (slide-up + fade-in)
         let cx = NAV_W + 24.0;
         let cw = (w - cx - 32.0).clamp(320.0, 820.0);
@@ -582,6 +589,11 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
             ),
         };
         any_anim |= tab_anim;
+        if let Some(hit) = hit_boxes.iter().find(|h| {
+            !matches!(h.action, Action::SelectTab(_)) && Some(&h.action) == focus.as_ref()
+        }) {
+            crate::ui::d2d::stroke_rounded_rect(rt, hit.rect, 4., 1.5, pal.text_primary);
+        }
 
         if used_layer {
             unsafe {
@@ -610,6 +622,7 @@ fn paint_settings(hwnd: HWND, st: &mut SettingsState) {
     st.scroll_y = st.scroll_y.clamp(0.0, st.max_scroll);
     st.anim.scroll_target = st.anim.scroll_target.clamp(0.0, st.max_scroll);
     st.hit_boxes = hit_boxes;
+    accessibility::publish(hwnd, dpi, st);
 
     if any_anim {
         if let Some(ref vs) = st.vsync {
@@ -782,6 +795,9 @@ unsafe extern "system" fn settings_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(result) = crate::uia::message(hwnd, msg, wparam, lparam) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         let cs = unsafe {
             &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW)
@@ -887,6 +903,10 @@ unsafe extern "system" fn settings_wnd_proc(
             }
             LRESULT(0)
         }
+        crate::uia::ACTION => {
+            accessibility::dispatch(hwnd, st);
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint_settings(hwnd, st);
             LRESULT(0)
@@ -959,6 +979,7 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            st.focus = None;
             let (mx, my) = mouse_dip(hwnd, lparam);
             let target = st
                 .hit_boxes
@@ -1025,6 +1046,12 @@ unsafe extern "system" fn settings_wnd_proc(
             LRESULT(0)
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
+            if msg == WM_KEYDOWN
+                && st.recording_hotkey.is_none()
+                && accessibility::keyboard(hwnd, st, wparam.0)
+            {
+                return LRESULT(0);
+            }
             if let Some(rec_idx) = st.recording_hotkey {
                 let vk = wparam.0 as u32;
                 if vk == VK_ESCAPE.0 as u32 {
