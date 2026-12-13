@@ -517,6 +517,24 @@ fn paint_menu(hwnd: HWND, st: &mut ContextMenuState) {
     });
 
     st.hit_boxes = hit_boxes;
+    crate::uia::publish(hwnd, dpi, || {
+        st.hit_boxes
+            .iter()
+            .map(|hit| {
+                let MenuEntry::Item { label, .. } = &st.entries[hit.item_idx] else {
+                    unreachable!()
+                };
+                crate::uia::Node::new(
+                    format!("Menu-{}", hit.cmd),
+                    label.clone(),
+                    crate::uia::Kind::Menu,
+                    hit.rect,
+                    0.,
+                    st.hover_idx == Some(hit.item_idx),
+                )
+            })
+            .collect()
+    });
     unsafe {
         let _ = EndPaint(hwnd, &ps);
     }
@@ -546,6 +564,9 @@ unsafe extern "system" fn menu_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(result) = crate::uia::message(hwnd, msg, wparam, lparam) {
+        return result;
+    }
     if msg == WM_NCCREATE {
         let cs = unsafe {
             &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW)
@@ -570,6 +591,30 @@ unsafe extern "system" fn menu_wnd_proc(
     let st = unsafe { &mut *ptr };
 
     match msg {
+        crate::uia::ACTION => {
+            if let Some((i, id, req)) = crate::uia::take(hwnd)
+                && let Some(hit) = st.hit_boxes.get(i)
+                && id == format!("Menu-{}", hit.cmd)
+            {
+                match req {
+                    crate::uia::Request::Activate => fire_item(hwnd, st, hit.cmd),
+                    crate::uia::Request::Focus => {
+                        st.hover_idx = Some(hit.item_idx);
+                        st.last_tick = Instant::now();
+                        if let Some(vs) = &st.vsync {
+                            vs.start();
+                        }
+                        unsafe {
+                            let _ =
+                                windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint_menu(hwnd, st);
             LRESULT(0)
