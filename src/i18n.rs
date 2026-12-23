@@ -32,6 +32,7 @@ pub fn strings(lang: Language) -> &'static Strings {
     }
 }
 
+#[allow(dead_code)]
 pub struct Strings {
     pub locale: Locale,
     // Common
@@ -49,6 +50,7 @@ pub struct Strings {
     pub menu_unlink_displays: &'static str,
     pub menu_refresh: &'static str,
     pub menu_turn_off: &'static str,
+    pub menu_turn_off_this: &'static str,
     pub menu_settings: &'static str,
     pub menu_exit: &'static str,
     // General tab
@@ -78,6 +80,8 @@ pub struct Strings {
     pub primary_display: &'static str,
     pub hdr_active: &'static str,
     pub hdr_ready: &'static str,
+    pub hdr_turn_on: &'static str,
+    pub hdr_turn_off: &'static str,
     pub backend_internal: &'static str,
     pub backend_software: &'static str,
     pub backend_unsupported: &'static str,
@@ -107,17 +111,16 @@ pub struct Strings {
     pub auto_check_updates: &'static str,
     pub auto_check_updates_desc: &'static str,
     pub btn_check_updates: &'static str,
-    pub btn_checking: &'static str,
+    pub btn_please_wait: &'static str,
     pub btn_update_now: &'static str,
-    pub btn_downloading: &'static str,
-    pub btn_installing: &'static str,
     pub update_idle_desc: &'static str,
     pub update_checking_desc: &'static str,
     pub update_up_to_date: &'static str,
-    pub update_installing_desc: &'static str,
+    pub update_unpublished: &'static str,
     pub update_err_network: &'static str,
+    pub update_err_rate_limit: &'static str,
     pub update_err_no_asset: &'static str,
-    pub update_err_write: &'static str,
+    pub update_err_invalid: &'static str,
     pub update_err_checksum: &'static str,
     pub update_err_install: &'static str,
 }
@@ -137,7 +140,7 @@ impl Strings {
         }
     }
 
-    pub fn update_downloading_desc(&self, pct: u32) -> String {
+    pub fn update_downloading_desc(&self, pct: u8) -> String {
         match self.locale {
             Locale::ZhCn => format!("正在下载更新... {pct}%"),
             Locale::EnUs => format!("Downloading update... {pct}%"),
@@ -148,6 +151,13 @@ impl Strings {
         match self.locale {
             Locale::ZhCn => format!("有可用更新 ({ver})"),
             Locale::EnUs => format!("Update available ({ver})"),
+        }
+    }
+
+    pub fn flyout_update_pill(&self, ver: &str) -> String {
+        match self.locale {
+            Locale::ZhCn => format!("更新 {ver}"),
+            Locale::EnUs => format!("Update {ver}"),
         }
     }
 }
@@ -166,6 +176,7 @@ pub const ZH_CN: Strings = Strings {
     menu_unlink_displays: "取消多屏联动",
     menu_refresh: "刷新显示器",
     menu_turn_off: "关闭显示器",
+    menu_turn_off_this: "关闭此显示器",
     menu_settings: "设置",
     menu_exit: "退出",
     sec_appearance: "外观与启动",
@@ -187,12 +198,14 @@ pub const ZH_CN: Strings = Strings {
     software_gamma_desc: "仅对不支持 DDC/CI 的显示器生效",
     sec_flyout: "悬浮面板",
     show_contrast: "显示对比度滑块",
-    show_input: "显示输入源切换",
+    show_input: "显示输入源标签",
     show_sleep: "显示关闭显示器按钮",
     rescan: "重新扫描",
     primary_display: "主显示器",
     hdr_active: "HDR 已开启",
     hdr_ready: "支持 HDR",
+    hdr_turn_on: "开启 HDR",
+    hdr_turn_off: "关闭 HDR",
     backend_internal: "内置屏",
     backend_software: "软件调光",
     backend_unsupported: "不支持",
@@ -219,19 +232,18 @@ pub const ZH_CN: Strings = Strings {
     auto_check_updates: "自动检查更新",
     auto_check_updates_desc: "应用启动时检查新版本",
     btn_check_updates: "检查更新",
-    btn_checking: "检查中...",
-    btn_update_now: "立即更新",
-    btn_downloading: "下载中...",
-    btn_installing: "安装中...",
+    btn_please_wait: "请稍候...",
+    btn_update_now: "更新并重启",
     update_idle_desc: "从 GitHub 检查最新版本",
     update_checking_desc: "正在检查更新...",
     update_up_to_date: "已是最新版本",
-    update_installing_desc: "正在替换文件并重启...",
+    update_unpublished: "尚未发布稳定版本",
     update_err_network: "网络请求失败，请检查网络连接",
+    update_err_rate_limit: "GitHub 请求频率受限，请稍后再试",
     update_err_no_asset: "该版本暂无适配当前架构的安装包",
-    update_err_write: "当前目录无写入权限，请手动替换",
+    update_err_invalid: "更新清单格式无效",
     update_err_checksum: "文件校验失败，已取消更新",
-    update_err_install: "更新安装失败",
+    update_err_install: "更新安装失败，请检查写入权限",
 };
 
 pub const EN_US: Strings = Strings {
@@ -248,6 +260,7 @@ pub const EN_US: Strings = Strings {
     menu_unlink_displays: "Unlink displays",
     menu_refresh: "Refresh displays",
     menu_turn_off: "Turn off displays",
+    menu_turn_off_this: "Turn off this display",
     menu_settings: "Settings",
     menu_exit: "Exit",
     sec_appearance: "Appearance & startup",
@@ -269,12 +282,14 @@ pub const EN_US: Strings = Strings {
     software_gamma_desc: "Used only for displays without DDC/CI support",
     sec_flyout: "Flyout",
     show_contrast: "Show contrast slider",
-    show_input: "Show input source switcher",
+    show_input: "Show input source badge",
     show_sleep: "Show turn off displays button",
     rescan: "Refresh",
     primary_display: "Primary",
     hdr_active: "HDR active",
     hdr_ready: "HDR ready",
+    hdr_turn_on: "Turn on HDR",
+    hdr_turn_off: "Turn off HDR",
     backend_internal: "Internal",
     backend_software: "Software",
     backend_unsupported: "Unsupported",
@@ -301,17 +316,16 @@ pub const EN_US: Strings = Strings {
     auto_check_updates: "Automatically check for updates",
     auto_check_updates_desc: "Check for new releases on startup",
     btn_check_updates: "Check for updates",
-    btn_checking: "Checking...",
-    btn_update_now: "Update now",
-    btn_downloading: "Downloading...",
-    btn_installing: "Installing...",
+    btn_please_wait: "Please wait...",
+    btn_update_now: "Update & restart",
     update_idle_desc: "Check GitHub for the latest release",
     update_checking_desc: "Checking for updates...",
     update_up_to_date: "You're up to date",
-    update_installing_desc: "Replacing binary and restarting...",
+    update_unpublished: "No stable release published yet",
     update_err_network: "Network error while checking or downloading",
+    update_err_rate_limit: "GitHub rate limit reached; try again later",
     update_err_no_asset: "No binary available for this architecture",
-    update_err_write: "Cannot write to app folder; update manually",
+    update_err_invalid: "Invalid release manifest",
     update_err_checksum: "Checksum verification failed",
-    update_err_install: "Failed to install update",
+    update_err_install: "Failed to install update; check write permissions",
 };

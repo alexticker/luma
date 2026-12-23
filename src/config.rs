@@ -14,21 +14,16 @@ pub enum Language {
     EnUs,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
+    #[default]
     System,
     Dark,
     Light,
 }
 
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::System
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MonitorOverride {
     pub custom_name: Option<String>,
@@ -54,7 +49,7 @@ impl Default for MonitorOverride {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduleRule {
     pub id: u32,
@@ -89,7 +84,7 @@ pub enum HotkeyAction {
     DisplaysOff,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HotkeyRule {
     pub id: i32,
@@ -113,7 +108,7 @@ impl Default for HotkeyRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub theme_mode: ThemeMode,
@@ -211,17 +206,16 @@ impl AppConfig {
     pub fn config_path() -> PathBuf {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir());
+            .unwrap_or_else(std::env::temp_dir);
         base.join("Luma").join("config.json")
     }
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&text) {
+        if let Ok(text) = fs::read_to_string(&path)
+            && let Ok(cfg) = serde_json::from_str::<AppConfig>(&text) {
                 return cfg;
             }
-        }
         Self::default()
     }
 

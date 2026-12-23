@@ -13,9 +13,10 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, HMONITOR, SelectObject,
 };
-use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
@@ -28,14 +29,6 @@ use windows_core::w;
 use windows_numerics::Vector2;
 
 pub const WM_LUMA_TRAY: u32 = 0x8000 + 1; // WM_APP + 1
-
-pub const CMD_OPEN_FLYOUT: usize = 1001;
-pub const CMD_REFRESH: usize = 1002;
-pub const CMD_TOGGLE_LINK: usize = 1003;
-pub const CMD_DISPLAYS_OFF: usize = 1004;
-pub const CMD_OPEN_SETTINGS: usize = 1005;
-pub const CMD_EXIT: usize = 1006;
-pub const CMD_OPEN_UPDATE: usize = 1007;
 
 const TRAY_UID: u32 = 0x4C55_4D41; // "LUMA"
 
@@ -134,21 +127,21 @@ impl TrayIcon {
     }
 
     fn base_nid(&self) -> NOTIFYICONDATAW {
-        let mut nid = NOTIFYICONDATAW::default();
-        nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
-        nid.hWnd = self.hwnd;
-        nid.uID = TRAY_UID;
-        nid
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: TRAY_UID,
+            ..Default::default()
+        }
     }
 
     fn replace_icon_handle(&mut self, next: Option<HICON>) {
-        if let Some(old) = self.current_icon.replace(next.unwrap_or_default()) {
-            if !old.is_invalid() {
+        if let Some(old) = self.current_icon.replace(next.unwrap_or_default())
+            && !old.is_invalid() {
                 unsafe {
                     let _ = DestroyIcon(old);
                 }
             }
-        }
         if next.is_none() {
             self.current_icon = None;
         }
@@ -262,7 +255,7 @@ impl TrayIcon {
                         // Outer ring of the Fluent sun
                         let core_r = s * 0.225;
                         let ellipse = D2D1_ELLIPSE {
-                            point: Vector2 { x: cx, y: cy },
+                            point: Vector2 { X: cx, Y: cy },
                             radiusX: core_r,
                             radiusY: core_r,
                         };
@@ -272,7 +265,7 @@ impl TrayIcon {
                         if level > 0.06 {
                             let fill_r = core_r * (0.28 + 0.64 * level);
                             let inner = D2D1_ELLIPSE {
-                                point: Vector2 { x: cx, y: cy },
+                                point: Vector2 { X: cx, Y: cy },
                                 radiusX: fill_r,
                                 radiusY: fill_r,
                             };
@@ -294,12 +287,12 @@ impl TrayIcon {
                             let r1 = ray_start;
                             let r2 = if use_soft { ray_min_end } else { ray_end };
                             let p0 = Vector2 {
-                                x: cx + cos_a * r1,
-                                y: cy + sin_a * r1,
+                                X: cx + cos_a * r1,
+                                Y: cy + sin_a * r1,
                             };
                             let p1 = Vector2 {
-                                x: cx + cos_a * r2,
-                                y: cy + sin_a * r2,
+                                X: cx + cos_a * r2,
+                                Y: cy + sin_a * r2,
                             };
                             let b = if use_soft { &soft_brush } else { &brush };
                             rt.DrawLine(p0, p1, b, stroke_w, stroke_style.as_ref());
@@ -351,4 +344,31 @@ fn write_tip(dst: &mut [u16; 128], text: &str) {
     for (i, u) in text.encode_utf16().take(127).enumerate() {
         dst[i] = u;
     }
+}
+
+pub fn monitor_dpi(hmon: HMONITOR) -> u32 {
+    let mut dx = 96u32;
+    let mut dy = 96u32;
+    if unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_ok() && dx >= 96 {
+        dx
+    } else {
+        96
+    }
+}
+
+pub fn system_taskbar_light_theme() -> bool {
+    let mut val: u32 = 0;
+    let mut size: u32 = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && val != 0
 }
