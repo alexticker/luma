@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "luma"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Luma — Native Windows 11 display brightness & DDC/CI control built with Rust and NSH"
 license = "MIT"
