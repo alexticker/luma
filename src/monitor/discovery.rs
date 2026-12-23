@@ -98,17 +98,16 @@ pub(super) fn discover_monitors(
         let mut input_source = None;
 
         // 1. Internal panel -> native COM WMI
-        if tgt.is_internal {
-            if let Some(ref wi) = wmi_info {
+        if tgt.is_internal
+            && let Some(ref wi) = wmi_info {
                 backend = ControlBackend::Wmi;
                 raw_cur = wi.brightness;
                 wmi_instance = Some(wi.instance_name.clone());
             }
-        }
 
         // 2. External monitor -> DDC/CI (low-level VCP first, high-level fallback)
-        if matches!(backend, ControlBackend::None) && !ov.disable_ddcci {
-            if let Some(h) = handle {
+        if matches!(backend, ControlBackend::None) && !ov.disable_ddcci
+            && let Some(h) = handle {
                 if let Some((vcp_code, cur, max)) =
                     ddcci::probe_brightness_vcp(h, &tgt.model_code, ov.custom_vcp)
                 {
@@ -129,23 +128,20 @@ pub(super) fn discover_monitors(
                 }
 
                 if matches!(backend, ControlBackend::DdcCi { .. }) {
-                    if cfg.show_contrast {
-                        if let Ok((c_cur, c_max)) = ddcci::get_vcp_with_retry(h, ddcci::VCP_CONTRAST)
+                    if cfg.show_contrast
+                        && let Ok((c_cur, c_max)) = ddcci::get_vcp_with_retry(h, ddcci::VCP_CONTRAST)
                         {
                             let pct = ((c_cur as f32 / c_max.max(1) as f32) * 100.0).round() as u32;
                             contrast = Some(pct.min(100));
                         }
-                    }
-                    if cfg.show_input_source {
-                        if let Ok((in_cur, _)) =
+                    if cfg.show_input_source
+                        && let Ok((in_cur, _)) =
                             ddcci::get_vcp_with_retry(h, ddcci::VCP_INPUT_SOURCE)
                         {
                             input_source = Some(in_cur & 0xFF);
                         }
-                    }
                 }
             }
-        }
 
         // 3. HDR active & SDR White Level available
         let hdr_active = tgt.hdr_state == HdrState::Active;
@@ -161,14 +157,13 @@ pub(super) fn discover_monitors(
         }
 
         // 4. Optional Software Gamma fallback
-        if matches!(backend, ControlBackend::None) && cfg.software_gamma_fallback && !hdr_active {
-            if let Some(g) = gamma::get_gamma_brightness(&tgt.gdi_name) {
+        if matches!(backend, ControlBackend::None) && cfg.software_gamma_fallback && !hdr_active
+            && let Some(g) = gamma::get_gamma_brightness(&tgt.gdi_name) {
                 backend = ControlBackend::SoftwareGamma;
                 raw_cur = g;
                 hw_min = gamma::SOFTWARE_BRIGHTNESS_MIN;
                 hw_max = 100;
             }
-        }
 
         let brightness = if using_sdr {
             tgt.sdr_level_pct.unwrap_or(50)

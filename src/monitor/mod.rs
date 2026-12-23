@@ -6,7 +6,7 @@ pub mod wmi;
 mod worker;
 
 use crate::config::AppConfig;
-use crate::i18n::{EN_US, Strings};
+use crate::i18n::Strings;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -26,7 +26,7 @@ pub enum ControlBackend {
     None,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorSnapshot {
     pub key: String,
     pub model_code: String,
@@ -49,10 +49,6 @@ pub struct MonitorSnapshot {
 }
 
 impl MonitorSnapshot {
-    pub fn backend_badge(&self) -> &'static str {
-        self.backend_badge_i18n(&EN_US)
-    }
-
     pub fn backend_badge_i18n(&self, s: &Strings) -> &'static str {
         if self.using_sdr {
             "HDR · SDR"
@@ -78,10 +74,10 @@ pub enum MonitorCommand {
     SetBrightness { key: String, percent: u32 },
     OffsetAll { delta: i32 },
     SetContrast { key: String, percent: u32 },
-    SetInputSource { key: String, code: u32 },
-    ToggleSdrMode { key: String },
+    ToggleHdr { key: String },
     UpdateConfig(AppConfig),
     TurnOffDisplays,
+    TurnOffMonitor { key: String },
     Shutdown,
 }
 
@@ -185,26 +181,13 @@ impl MonitorManager {
 
     pub fn set_contrast_optimistic(&self, key: &str, percent: u32) {
         let pct = percent.min(100);
-        if let Ok(mut list) = self.snapshots.lock() {
-            if let Some(m) = list.iter_mut().find(|m| m.key == key) {
+        if let Ok(mut list) = self.snapshots.lock()
+            && let Some(m) = list.iter_mut().find(|m| m.key == key) {
                 m.contrast = Some(pct);
             }
-        }
         let _ = self.tx.send(MonitorCommand::SetContrast {
             key: key.to_string(),
             percent: pct,
-        });
-    }
-
-    pub fn set_input_optimistic(&self, key: &str, code: u32) {
-        if let Ok(mut list) = self.snapshots.lock() {
-            if let Some(m) = list.iter_mut().find(|m| m.key == key) {
-                m.input_source = Some(code);
-            }
-        }
-        let _ = self.tx.send(MonitorCommand::SetInputSource {
-            key: key.to_string(),
-            code,
         });
     }
 

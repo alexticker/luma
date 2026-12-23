@@ -5,6 +5,7 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
     DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
     DISPLAYCONFIG_DEVICE_INFO_TYPE,
     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO,
     DISPLAYCONFIG_MODE_INFO,
@@ -14,6 +15,8 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
     DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_SDR_WHITE_LEVEL,
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE,
+    DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE_0,
     DISPLAYCONFIG_SOURCE_DEVICE_NAME,
     DISPLAYCONFIG_TARGET_DEVICE_NAME,
     DisplayConfigGetDeviceInfo,
@@ -56,12 +59,20 @@ pub struct DisplayTargetInfo {
 /// Undocumented-but-standard Win32 DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL (-18)
 /// Matches Windows Settings -> System -> Display -> HDR -> SDR content brightness slider.
 const DISPLAYCONFIG_DEVICE_INFO_SET_SDR_WHITE_LEVEL: i32 = -18;
+/// Win11 24H2+ `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE` (16): toggles HDR independently of ACM.
+const DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE: i32 = 16;
 
 #[repr(C)]
 struct DisplayConfigSetSdrWhiteLevel {
     header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
     sdr_white_level: u32,
     final_value: u8,
+}
+
+#[repr(C)]
+struct DisplayConfigSetHdrState {
+    header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    value: u32,
 }
 
 fn wide_slice_to_string(slice: &[u16]) -> String {
@@ -118,12 +129,14 @@ pub fn query_active_displays() -> Vec<DisplayTargetInfo> {
             let source_id = path.sourceInfo.id;
 
             // Source GDI name (e.g. \\.\DISPLAY1)
-            let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-            src_name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
-                size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
-                adapterId: path.sourceInfo.adapterId,
-                id: source_id,
+            let mut src_name = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: path.sourceInfo.adapterId,
+                    id: source_id,
+                },
+                ..Default::default()
             };
             let gdi_name = if DisplayConfigGetDeviceInfo(&mut src_name.header) == 0 {
                 wide_slice_to_string(&src_name.viewGdiDeviceName)
@@ -132,12 +145,14 @@ pub fn query_active_displays() -> Vec<DisplayTargetInfo> {
             };
 
             // Target EDID friendly name + device path
-            let mut tgt_name = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
-            tgt_name.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
-                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
-                size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
-                adapterId: adapter_id,
-                id: target_id,
+            let mut tgt_name = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+                    size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+                    adapterId: adapter_id,
+                    id: target_id,
+                },
+                ..Default::default()
             };
             let (friendly_name, device_path) =
                 if DisplayConfigGetDeviceInfo(&mut tgt_name.header) == 0 {
@@ -181,12 +196,14 @@ pub fn query_active_displays() -> Vec<DisplayTargetInfo> {
 
 pub fn query_hdr_state(adapter_id: LUID, target_id: u32) -> HdrState {
     unsafe {
-        let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
-        info.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
-            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
-            size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
-            adapterId: adapter_id,
-            id: target_id,
+        let mut info = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                size: size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32,
+                adapterId: adapter_id,
+                id: target_id,
+            },
+            ..Default::default()
         };
         if DisplayConfigGetDeviceInfo(&mut info.header) != 0 {
             return HdrState::Unsupported;
@@ -207,12 +224,14 @@ pub fn query_hdr_state(adapter_id: LUID, target_id: u32) -> HdrState {
 /// Reads Windows SDR content white level as 0..=100% (maps 80..=480 nits, raw 1000..=6000)
 pub fn query_sdr_white_level(adapter_id: LUID, target_id: u32) -> Option<u32> {
     unsafe {
-        let mut info = DISPLAYCONFIG_SDR_WHITE_LEVEL::default();
-        info.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
-            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
-            size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
-            adapterId: adapter_id,
-            id: target_id,
+        let mut info = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                size: size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                adapterId: adapter_id,
+                id: target_id,
+            },
+            ..Default::default()
         };
         if DisplayConfigGetDeviceInfo(&mut info.header) != 0 {
             return None;
@@ -243,5 +262,36 @@ pub fn set_sdr_white_level(adapter_id: LUID, target_id: u32, percent: u32) -> bo
             final_value: 1,
         };
         DisplayConfigSetDeviceInfo(&req.header) == 0
+    }
+}
+
+/// Toggles Windows HDR on or off for a specific display target.
+/// Prefers Win11 24H2+ `DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE` (16) and falls back to
+/// `DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE` (10) on earlier Windows 10/11 builds.
+pub fn set_hdr_enabled(adapter_id: LUID, target_id: u32, enable: bool) -> bool {
+    let bit = u32::from(enable);
+    unsafe {
+        let hdr_req = DisplayConfigSetHdrState {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE),
+                size: size_of::<DisplayConfigSetHdrState>() as u32,
+                adapterId: adapter_id,
+                id: target_id,
+            },
+            value: bit,
+        };
+        if DisplayConfigSetDeviceInfo(&hdr_req.header) == 0 {
+            return true;
+        }
+        let adv_req = DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE {
+            header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE,
+                size: size_of::<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE>() as u32,
+                adapterId: adapter_id,
+                id: target_id,
+            },
+            Anonymous: DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE_0 { value: bit },
+        };
+        DisplayConfigSetDeviceInfo(&adv_req.header) == 0
     }
 }

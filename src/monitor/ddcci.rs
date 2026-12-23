@@ -6,7 +6,7 @@ use windows::Win32::Devices::Display::{
     GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR,
     SetMonitorBrightness, SetVCPFeature,
 };
-use windows::Win32::Foundation::{GetLastError, HANDLE, LPARAM, RECT};
+use windows::Win32::Foundation::{GetLastError, HANDLE, INVALID_HANDLE_VALUE, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
@@ -20,8 +20,8 @@ pub const VCP_CONTRAST: u8 = 0x12;
 pub const VCP_BACKLIGHT: u8 = 0x13;
 pub const VCP_INPUT_SOURCE: u8 = 0x60;
 pub const VCP_BACKLIGHT_WHITE: u8 = 0x6B;
-#[allow(dead_code)]
 pub const VCP_POWER_MODE: u8 = 0xD6;
+pub const VCP_POWER_DPM_OFF: u32 = 0x04;
 
 /// Known monitor quirks from Twinkle Tray's monitor-rules.json
 pub fn known_brightness_vcp_override(model_code: &str) -> Option<u8> {
@@ -35,16 +35,15 @@ pub fn known_brightness_vcp_override(model_code: &str) -> Option<u8> {
 
 /// Standard MCCS v2.2a input source presets for quick switching
 pub const COMMON_INPUTS: &[(u32, &str)] = &[
-    (0x0F, "DP 1"),
-    (0x10, "DP 2"),
-    (0x11, "HDMI 1"),
-    (0x12, "HDMI 2"),
+    (0x0F, "DP1"),
+    (0x10, "DP2"),
+    (0x11, "HDMI1"),
+    (0x12, "HDMI2"),
     (0x1B, "USB-C"),
     (0x03, "DVI"),
     (0x01, "VGA"),
 ];
 
-#[allow(dead_code)]
 pub fn input_source_label(code: u32) -> String {
     // Low byte carries the standard MCCS input value on most monitors
     let low = code & 0xFF;
@@ -53,7 +52,14 @@ pub fn input_source_label(code: u32) -> String {
             return name.to_string();
         }
     }
-    format!("IN 0x{:02X}", low)
+    format!("IN{:02X}", low)
+}
+
+/// DXVA2 physical monitor handles are 0-based table indices (`HANDLE(0)` is the valid first
+/// monitor), NOT Win32 kernel handles. Calling `HANDLE::is_invalid()` rejects `HANDLE(0)` and
+/// drops the primary display; only `INVALID_HANDLE_VALUE` (`-1`) is invalid here.
+fn is_valid_physical_monitor_handle(handle: HANDLE) -> bool {
+    handle != INVALID_HANDLE_VALUE
 }
 
 #[derive(Debug, Clone)]
@@ -74,6 +80,10 @@ pub struct PhysicalMonitorPool {
 }
 
 impl PhysicalMonitorPool {
+    pub fn empty() -> Self {
+        Self { slots: Vec::new() }
+    }
+
     pub fn enumerate() -> Self {
         let mut hmonitors: Vec<(HMONITOR, String, bool, RECT)> = Vec::new();
         unsafe extern "system" fn enum_proc(
@@ -120,7 +130,7 @@ impl PhysicalMonitorPool {
                 }
                 for pm in raw {
                     let h = pm.hPhysicalMonitor;
-                    if h.is_invalid() {
+                    if !is_valid_physical_monitor_handle(h) {
                         continue;
                     }
                     let desc_arr = pm.szPhysicalMonitorDescription;
@@ -235,11 +245,10 @@ pub fn probe_brightness_vcp(
     model_code: &str,
     user_override: Option<u8>,
 ) -> Option<(u8, u32, u32)> {
-    if let Some(code) = user_override.or_else(|| known_brightness_vcp_override(model_code)) {
-        if let Ok((cur, max)) = get_vcp_with_retry(handle, code) {
+    if let Some(code) = user_override.or_else(|| known_brightness_vcp_override(model_code))
+        && let Ok((cur, max)) = get_vcp_with_retry(handle, code) {
             return Some((code, cur, max));
         }
-    }
     for code in [VCP_LUMINANCE, VCP_BACKLIGHT, VCP_BACKLIGHT_WHITE] {
         if let Ok((cur, max)) = get_vcp_with_retry(handle, code) {
             return Some((code, cur, max));
@@ -257,5 +266,31 @@ pub fn turn_off_displays() {
             windows::Win32::Foundation::WPARAM(SC_MONITORPOWER as usize),
             LPARAM(2),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dxva2_zero_handle_is_treated_as_valid() {
+        assert!(is_valid_physical_monitor_handle(HANDLE(std::ptr::null_mut())));
+        assert!(is_valid_physical_monitor_handle(HANDLE(std::ptr::dangling_mut())));
+        assert!(!is_valid_physical_monitor_handle(INVALID_HANDLE_VALUE));
+    }
+
+    #[test]
+    fn input_source_labels_have_no_spaces() {
+        for &(code, expected) in COMMON_INPUTS {
+            let label = input_source_label(code);
+            assert_eq!(label, expected);
+            assert!(!label.contains(' '), "unexpected space in {label:?}");
+        }
+        assert_eq!(input_source_label(0x0F), "DP1");
+        assert_eq!(input_source_label(0x10), "DP2");
+        assert_eq!(input_source_label(0x11), "HDMI1");
+        assert_eq!(input_source_label(0x12), "HDMI2");
+        assert!(!input_source_label(0x99).contains(' '));
     }
 }

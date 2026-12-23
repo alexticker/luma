@@ -1,4 +1,4 @@
-use super::discovery::{LiveMonitor, discover_monitors, hw_to_ui, remap_to_hw};
+use super::discovery::{LiveMonitor, discover_monitors, remap_to_hw};
 use super::{
     ControlBackend, HdrState, MonitorCommand, MonitorSnapshot, WM_LUMA_MONITORS_UPDATED, ddcci,
     gamma, win32_display, wmi,
@@ -15,7 +15,25 @@ enum PendingTarget {
     Brightness(String),
     SdrLevel(String),
     Contrast(String),
-    InputSource(String),
+}
+
+fn config_affects_monitors(old: &AppConfig, new: &AppConfig) -> bool {
+    old.hdr_sdr_control != new.hdr_sdr_control
+        || old.software_gamma_fallback != new.software_gamma_fallback
+        || old.show_contrast != new.show_contrast
+        || old.show_input_source != new.show_input_source
+        || old.monitor_overrides != new.monitor_overrides
+}
+
+fn flush_pending_writes(live: &mut [LiveMonitor], pending: &mut HashMap<PendingTarget, u32>) -> bool {
+    let batch: Vec<(PendingTarget, u32)> = pending.drain().collect();
+    let mut need_re_enum = false;
+    for (target, val) in batch {
+        if apply_hardware_write(live, &target, val) {
+            need_re_enum = true;
+        }
+    }
+    need_re_enum
 }
 
 pub(super) fn worker_loop(
@@ -81,24 +99,19 @@ pub(super) fn worker_loop(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
-        if let Some(deadline) = debounced_refresh_at {
-            if Instant::now() >= deadline {
+        if let Some(deadline) = debounced_refresh_at
+            && Instant::now() >= deadline {
                 debounced_refresh_at = None;
+                live.clear();
+                _pool = ddcci::PhysicalMonitorPool::empty();
                 let (new_pool, new_live) = discover_monitors(&cfg, &sdr_toggles);
                 _pool = new_pool;
                 live = new_live;
                 publish_snapshots(&live, &snapshots, hwnd_raw);
             }
-        }
 
         if !pending.is_empty() && last_write.elapsed() >= Duration::from_millis(45) {
-            let batch: Vec<(PendingTarget, u32)> = pending.drain().collect();
-            let mut need_re_enum = false;
-            for (target, val) in batch {
-                if apply_hardware_write(&mut live, &target, val) {
-                    need_re_enum = true;
-                }
-            }
+            let need_re_enum = flush_pending_writes(&mut live, &mut pending);
             last_write = Instant::now();
             if need_re_enum {
                 debounced_refresh_at = Some(Instant::now() + Duration::from_millis(400));
@@ -123,6 +136,8 @@ fn handle_cmd(
         MonitorCommand::Shutdown => return false,
         MonitorCommand::Refresh => {
             *debounced_refresh_at = None;
+            live.clear();
+            *pool = ddcci::PhysicalMonitorPool::empty();
             let (new_pool, new_live) = discover_monitors(cfg, sdr_toggles);
             *pool = new_pool;
             *live = new_live;
@@ -167,46 +182,32 @@ fn handle_cmd(
                 pending.insert(PendingTarget::Contrast(key), pct);
             }
         }
-        MonitorCommand::SetInputSource { key, code } => {
-            if let Some(mon) = live.iter_mut().find(|m| m.snapshot.key == key) {
-                mon.snapshot.input_source = Some(code);
-                pending.insert(PendingTarget::InputSource(key), code);
-            }
-        }
-        MonitorCommand::ToggleSdrMode { key } => {
-            if let Some(mon) = live.iter_mut().find(|m| m.snapshot.key == key) {
-                if mon.snapshot.hdr_state == HdrState::Active && mon.snapshot.sdr_level.is_some() {
-                    let next_sdr = !mon.snapshot.using_sdr;
-                    sdr_toggles.insert(key.clone(), next_sdr);
-                    mon.snapshot.using_sdr = next_sdr;
-                    if next_sdr {
-                        if let Some(sdr) =
-                            win32_display::query_sdr_white_level(mon.adapter_id, mon.target_id)
-                        {
-                            mon.snapshot.sdr_level = Some(sdr);
-                            mon.snapshot.brightness = sdr;
-                        }
-                    } else if let (Some(h), ControlBackend::DdcCi { vcp_code, .. }) =
-                        (mon.handle, mon.snapshot.backend)
-                    {
-                        if let Ok((cur, max)) = ddcci::get_vcp_with_retry(h, vcp_code) {
-                            mon.hw_max = max.max(1);
-                            mon.snapshot.brightness = hw_to_ui(
-                                cur,
-                                mon.snapshot.min_remap,
-                                mon.snapshot.max_remap,
-                                mon.hw_min,
-                                mon.hw_max,
-                            );
-                        }
-                    }
+        MonitorCommand::ToggleHdr { key } => {
+            if let Some(mon) = live.iter_mut().find(|m| m.snapshot.key == key)
+                && mon.snapshot.hdr_state != HdrState::Unsupported
+            {
+                let enable = mon.snapshot.hdr_state != HdrState::Active;
+                if win32_display::set_hdr_enabled(mon.adapter_id, mon.target_id, enable) {
+                    mon.snapshot.hdr_state = if enable {
+                        HdrState::Active
+                    } else {
+                        HdrState::Supported
+                    };
                     publish_snapshots(live, snapshots, hwnd_raw);
+                    *debounced_refresh_at = Some(Instant::now() + Duration::from_millis(650));
                 }
             }
         }
         MonitorCommand::UpdateConfig(new_cfg) => {
+            let needs_rescan = config_affects_monitors(cfg, &new_cfg);
             let had_gamma = cfg.software_gamma_fallback;
             *cfg = new_cfg;
+            if !needs_rescan {
+                return true;
+            }
+            if !pending.is_empty() {
+                let _ = flush_pending_writes(live, pending);
+            }
             if had_gamma && !cfg.software_gamma_fallback {
                 for mon in live.iter() {
                     if matches!(mon.snapshot.backend, ControlBackend::SoftwareGamma) {
@@ -214,6 +215,8 @@ fn handle_cmd(
                     }
                 }
             }
+            live.clear();
+            *pool = ddcci::PhysicalMonitorPool::empty();
             let (new_pool, new_live) = discover_monitors(cfg, sdr_toggles);
             *pool = new_pool;
             *live = new_live;
@@ -221,6 +224,24 @@ fn handle_cmd(
         }
         MonitorCommand::TurnOffDisplays => {
             ddcci::turn_off_displays();
+        }
+        MonitorCommand::TurnOffMonitor { key } => {
+            let visible_count = live.iter().filter(|m| !m.snapshot.hidden).count();
+            let target_handle = live
+                .iter()
+                .find(|m| m.snapshot.key == key)
+                .and_then(|m| m.handle);
+            if visible_count > 1
+                && let Some(h) = target_handle
+            {
+                let _ = ddcci::set_vcp_with_retry(
+                    h,
+                    ddcci::VCP_POWER_MODE,
+                    ddcci::VCP_POWER_DPM_OFF,
+                );
+            } else {
+                ddcci::turn_off_displays();
+            }
         }
     }
     true
@@ -281,23 +302,11 @@ fn apply_hardware_write(live: &mut [LiveMonitor], target: &PendingTarget, value:
             false
         }
         PendingTarget::Contrast(key) => {
-            if let Some(mon) = live.iter().find(|m| &m.snapshot.key == key) {
-                if let Some(h) = mon.handle {
-                    if let Err(err) = ddcci::set_vcp_with_retry(h, ddcci::VCP_CONTRAST, value) {
+            if let Some(mon) = live.iter().find(|m| &m.snapshot.key == key)
+                && let Some(h) = mon.handle
+                    && let Err(err) = ddcci::set_vcp_with_retry(h, ddcci::VCP_CONTRAST, value) {
                         return ddcci::is_stale_handle_error(err);
                     }
-                }
-            }
-            false
-        }
-        PendingTarget::InputSource(key) => {
-            if let Some(mon) = live.iter().find(|m| &m.snapshot.key == key) {
-                if let Some(h) = mon.handle {
-                    if let Err(err) = ddcci::set_vcp_with_retry(h, ddcci::VCP_INPUT_SOURCE, value) {
-                        return ddcci::is_stale_handle_error(err);
-                    }
-                }
-            }
             false
         }
     }
