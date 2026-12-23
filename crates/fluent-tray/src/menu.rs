@@ -47,7 +47,7 @@ use windows::Win32::{
         },
     },
     System::{
-        Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        Com::{COINIT_APARTMENTTHREADED, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize},
         LibraryLoader::GetModuleHandleW,
     },
     UI::{
@@ -86,6 +86,14 @@ struct ComStaGuard {
 impl Drop for ComStaGuard {
     fn drop(&mut self) {
         if self.should_uninit {
+            // Release all thread-local COM/WinRT objects BEFORE `CoUninitialize()` tears down the
+            // apartment (TLS destructors run in registration order, so `THREAD_COM` would otherwise
+            // uninitialize COM before `MENUS` and `THREAD_DQ` drop).
+            let leftover = MENUS
+                .try_with(|map| std::mem::take(&mut *map.borrow_mut()))
+                .ok();
+            drop(leftover);
+            crate::composition::shutdown_thread_dispatcher_queue();
             unsafe { CoUninitialize() };
         }
     }
@@ -106,6 +114,15 @@ thread_local! {
 }
 
 fn ensure_com_sta() -> Result<()> {
+    // Pin COM/WinRT runtime lifetime for the process via `CoIncrementMTAUsage` so that when a
+    // transient STA thread (e.g. `ThreadedMenu` or a unit test worker) exits and calls
+    // `CoUninitialize()`, Windows never unloads `wintypes.dll` / WinRT factories still held in
+    // `windows-rs`'s process-global `FactoryCache`.
+    static MTA_ANCHOR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    MTA_ANCHOR.get_or_init(|| {
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
+
     THREAD_COM.with(|slot| {
         let mut guard = slot.borrow_mut();
         if guard.is_some() {
@@ -2484,8 +2501,16 @@ mod tests {
         Zeta,
     }
 
+    fn gui_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn two_context_menus_coexist_on_same_thread_with_auto_com_sta() {
+        let _guard = gui_test_lock();
         let a = ContextMenu::<String>::new(|_| {}).expect("first ContextMenu");
         let b = ContextMenu::<TestAction>::new(|_| {}).expect("second ContextMenu on same thread");
         let hwnd_b = b.hwnd;
@@ -2500,6 +2525,7 @@ mod tests {
 
     #[test]
     fn renders_all_winui3_items_split_rtl_rgba_densities_scroll_and_gpu_recovery() {
+        let _guard = gui_test_lock();
         let menu = ContextMenu::<String>::new(|_| {}).expect("ContextMenu");
         let rgba_dot = RgbaIcon::new(4, 4, [0x30, 0xA0, 0xFF, 0xFF].repeat(16)).unwrap();
         let items = Menu::new()
@@ -2588,6 +2614,7 @@ mod tests {
 
     #[test]
     fn unified_events_split_item_rtl_keyboard_and_dismiss() {
+        let _guard = gui_test_lock();
         let events = Rc::new(RefCell::new(Vec::<MenuEvent<TestAction>>::new()));
         let ev_clone = Rc::clone(&events);
 
@@ -2673,6 +2700,7 @@ mod tests {
 
     #[test]
     fn external_window_destruction_cleans_up_menu_state_and_resolves_popup() {
+        let _guard = gui_test_lock();
         let menu = ContextMenu::<String>::new(|_| {}).expect("ContextMenu");
         let hwnd = menu.hwnd;
         let capture: Rc<RefCell<Option<Option<usize>>>> = Rc::new(RefCell::new(None));
@@ -2690,6 +2718,7 @@ mod tests {
 
     #[test]
     fn closing_mouse_opened_submenu_with_keyboard_restores_parent_focus() {
+        let _guard = gui_test_lock();
         let menu = ContextMenu::<TestAction>::new(|_| {}).expect("ContextMenu");
         let items = Menu::new()
             .with(MenuItem::action(TestAction::Alpha, "Alpha"))
@@ -2779,6 +2808,7 @@ mod tests {
 
     #[test]
     fn threaded_menu_spawns_and_shuts_down_cleanly() {
+        let _guard = gui_test_lock();
         let menu = ThreadedMenu::<String>::spawn(|_| {}).expect("ThreadedMenu::spawn");
         assert_eq!(menu.popup((0, 0), &[], ShowOptions::cursor()), None);
         menu.hide();

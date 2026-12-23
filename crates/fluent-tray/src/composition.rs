@@ -94,6 +94,17 @@ thread_local! {
     static THREAD_DQ: RefCell<Option<DispatcherQueueController>> = const { RefCell::new(None) };
 }
 
+/// Drops the thread-local `DispatcherQueueController` while COM is still initialized.
+/// Must be called before `CoUninitialize()` so WinRT objects are never released after apartment
+/// teardown (Rust TLS destructors run in FIFO registration order, not LIFO).
+pub(crate) fn shutdown_thread_dispatcher_queue() {
+    let dq = THREAD_DQ
+        .try_with(|slot| slot.borrow_mut().take())
+        .ok()
+        .flatten();
+    drop(dq);
+}
+
 fn ensure_dispatcher_queue() -> Result<()> {
     if DispatcherQueue::GetForCurrentThread().is_ok() {
         return Ok(());
