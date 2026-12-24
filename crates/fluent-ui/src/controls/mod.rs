@@ -18,5 +18,5 @@ pub use settings_card::{
     divider, section_header, settings_card_standalone, settings_group, settings_stack,
 };
 pub use slider::fluent_slider;
-pub use stepper::{fluent_number_box_sized, fluent_number_stepper};
+pub use stepper::fluent_number_box;
 pub use toggle_switch::toggle_switch;
