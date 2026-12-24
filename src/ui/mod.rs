@@ -2,6 +2,7 @@
 //! popup (serving both the brightness flyout and WinUI 3 right-click menu) and the WinUI 3 Mica
 //! settings window while keeping the native Win32 background host running in the tray.
 
+pub mod icons;
 mod settings;
 pub mod store;
 mod tray_popup;
@@ -73,9 +74,9 @@ pub fn LumaApp() -> impl IntoElement {
     // Clean up old updater staging files once NSH has finished waiting on `NSH_RESTART_AFTER`.
     crate::update::clean_leftovers(crate::update::APP_ID);
     if preview_update {
-        store
-            .update_state
-            .set(crate::update::State::Available(crate::update::Package::preview("0.5.0")));
+        store.update_state.set(crate::update::State::Available(
+            crate::update::Package::preview("0.5.0"),
+        ));
     }
 
     // Keep NSH's color scheme and popup Win11 DWM Acrylic tint synced with Luma's ThemeMode.

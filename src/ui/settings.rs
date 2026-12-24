@@ -5,16 +5,17 @@
 
 use crate::config::{HotkeyAction, Language, ThemeMode, format_hotkey};
 use crate::monitor::{HdrState, MonitorSnapshot};
+use crate::ui::icons::LumaIcon;
 use crate::ui::luma_app_icon;
 use crate::ui::store::{LumaStore, SettingsPage};
 use crate::update::{ARCH, Error as UpdateError, State as UpdateState, VERSION};
 use fluent_ui::{
-    ButtonVariant, FluentColors, FluentIcon, InfoSeverity, NavItemSpec, accent_button,
-    content_surface, divider, fluent_button, fluent_number_box, icon_sized, info_bar,
-    navigation_pane, page_container, section_header, segmented, segmented_reactive,
-    settings_card_standalone, settings_group, settings_stack,
-    theme::geometry::{CONTROL_CORNER_RADIUS, TYPE_TITLE},
-    title_bar_with_icon, toggle_switch,
+    ButtonVariant, FluentColors, InfoSeverity, NavItemSpec, accent_button, content_surface,
+    divider, fluent_button, fluent_number_box, icon_sized, info_bar, navigation_pane,
+    page_container, section_header, segmented, segmented_reactive, settings_card_standalone,
+    settings_expander, settings_expander_row, settings_group, settings_stack, title_bar_with_icon,
+    toggle_switch,
+    tokens::{CONTROL_CORNER_RADIUS, TYPE_TITLE},
 };
 use nsh_base::button;
 use nsh_core::{
@@ -37,7 +38,7 @@ pub fn settings_window(store: LumaStore) -> impl IntoElement {
     let mut tb = TitleBarOptions::default();
     tb.style = TitleBarStyle::Hidden;
     tb.controls = TitleBarControls::System;
-    tb.height = Some(px(fluent_ui::theme::geometry::TITLE_BAR_HEIGHT));
+    tb.height = Some(px(fluent_ui::tokens::TITLE_BAR_HEIGHT));
 
     let mut attrs = WindowAttributes::default();
     attrs.backdrop = Some(Backdrop::Window);
@@ -71,7 +72,7 @@ pub fn settings_window(store: LumaStore) -> impl IntoElement {
                 NavItemSpec {
                     value: SettingsPage::General,
                     test_id: "nav-general",
-                    icon: FluentIcon::Settings,
+                    icon: LumaIcon::Settings.into(),
                     label: Box::new(move || SharedString::from(store.t().tab_general)),
                     badge: Some(Box::new(move || {
                         matches!(store.update_state.get(), UpdateState::Available(_))
@@ -80,21 +81,21 @@ pub fn settings_window(store: LumaStore) -> impl IntoElement {
                 NavItemSpec {
                     value: SettingsPage::Displays,
                     test_id: "nav-displays",
-                    icon: FluentIcon::Monitor,
+                    icon: LumaIcon::Monitor.into(),
                     label: Box::new(move || SharedString::from(store.t().tab_displays)),
                     badge: None,
                 },
                 NavItemSpec {
                     value: SettingsPage::Schedules,
                     test_id: "nav-schedules",
-                    icon: FluentIcon::Clock,
+                    icon: LumaIcon::Clock.into(),
                     label: Box::new(move || SharedString::from(store.t().tab_schedules)),
                     badge: None,
                 },
                 NavItemSpec {
                     value: SettingsPage::Hotkeys,
                     test_id: "nav-hotkeys",
-                    icon: FluentIcon::Keyboard,
+                    icon: LumaIcon::Keyboard.into(),
                     label: Box::new(move || SharedString::from(store.t().tab_hotkeys)),
                     badge: None,
                 },
@@ -142,11 +143,8 @@ pub fn settings_window(store: LumaStore) -> impl IntoElement {
 
             // Properly constrained vertical scroll container inside `content_surface()`.
             let content_area = content_surface().child(page_header).child(
-                scroll()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .child(view().px(px(28.0)).pb(px(28.0)).child(dynamic(move || {
+                scroll().flex_1().min_h(px(0.0)).w_full().child(
+                    view().px(px(28.0)).pb(px(28.0)).child(dynamic(move || {
                         match store.settings_page.get() {
                             SettingsPage::General => {
                                 page_container(render_general_page(store)).into_element()
@@ -161,7 +159,8 @@ pub fn settings_window(store: LumaStore) -> impl IntoElement {
                                 page_container(render_hotkeys_page(store)).into_element()
                             }
                         }
-                    }))),
+                    })),
+                ),
             );
 
             let body = view()
@@ -225,7 +224,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
         .child(
             settings_stack()
                 .child(settings_card_standalone(
-                    FluentIcon::Flash,
+                    LumaIcon::Flash,
                     move || SharedString::from(store.t().autostart),
                     Option::<&'static str>::None,
                     toggle_switch(
@@ -236,7 +235,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Color,
+                    LumaIcon::Color,
                     move || SharedString::from(store.t().app_theme),
                     Option::<&'static str>::None,
                     segmented_reactive(
@@ -259,7 +258,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Globe,
+                    LumaIcon::Globe,
                     move || SharedString::from(store.t().language),
                     Option::<&'static str>::None,
                     segmented_reactive(
@@ -282,7 +281,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
         .child(
             settings_stack()
                 .child(settings_card_standalone(
-                    FluentIcon::Link,
+                    LumaIcon::Link,
                     move || SharedString::from(store.t().link_sliders),
                     Some(move || SharedString::from(store.t().link_sliders_desc)),
                     toggle_switch(
@@ -293,7 +292,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Mouse,
+                    LumaIcon::Mouse,
                     move || SharedString::from(store.t().scroll_step),
                     Option::<&'static str>::None,
                     segmented(
@@ -316,7 +315,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Mouse,
+                    LumaIcon::Mouse,
                     move || SharedString::from(store.t().invert_scroll),
                     Option::<&'static str>::None,
                     toggle_switch(
@@ -327,7 +326,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Star,
+                    LumaIcon::Star,
                     move || SharedString::from(store.t().hdr_awareness),
                     Some(move || SharedString::from(store.t().hdr_awareness_desc)),
                     toggle_switch(
@@ -338,7 +337,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Sliders,
+                    LumaIcon::Sliders,
                     move || SharedString::from(store.t().software_gamma),
                     Some(move || SharedString::from(store.t().software_gamma_desc)),
                     toggle_switch(
@@ -357,7 +356,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
         .child(
             settings_stack()
                 .child(settings_card_standalone(
-                    FluentIcon::Contrast,
+                    LumaIcon::Contrast,
                     move || SharedString::from(store.t().show_contrast),
                     Option::<&'static str>::None,
                     toggle_switch(
@@ -368,7 +367,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Input,
+                    LumaIcon::Input,
                     move || SharedString::from(store.t().show_input),
                     Option::<&'static str>::None,
                     toggle_switch(
@@ -381,7 +380,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
                     ),
                 ))
                 .child(settings_card_standalone(
-                    FluentIcon::Moon,
+                    LumaIcon::Moon,
                     move || SharedString::from(store.t().show_sleep),
                     Option::<&'static str>::None,
                     toggle_switch(
@@ -400,7 +399,7 @@ fn render_general_page(store: LumaStore) -> impl IntoElement {
         .child(
             settings_stack()
                 .child(settings_card_standalone(
-                    FluentIcon::Download,
+                    LumaIcon::Download,
                     move || SharedString::from(store.t().auto_check_updates),
                     Some(move || SharedString::from(store.t().auto_check_updates_desc)),
                     toggle_switch(
@@ -426,7 +425,7 @@ fn update_card(store: LumaStore) -> impl IntoElement {
         )
     });
     settings_card_standalone(
-        FluentIcon::Info,
+        LumaIcon::Info,
         SharedString::from(format!("Luma v{VERSION} ({ARCH})")),
         Some(move || {
             let s = store.t();
@@ -542,11 +541,7 @@ fn meta_badge(
 
 fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
     let snapshot_for = move |k: &str| -> Option<MonitorSnapshot> {
-        store
-            .monitors
-            .get()
-            .into_iter()
-            .find(|m| m.key == k)
+        store.monitors.get().into_iter().find(|m| m.key == k)
     };
     let ov = store.cfg.get_untracked().override_for(&key);
     let min_val = signal(ov.min_brightness);
@@ -633,66 +628,43 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
             move || hdr_active.get(),
         ));
 
-    settings_group()
-        .child(
+    settings_expander(
+        LumaIcon::Monitor,
+        view().gap(px(5.0)).child(title_row).child(badge_row),
+        fluent_number_box(
+            96.0,
+            0.0,
+            100.0,
+            1.0,
+            move || SharedString::from(store.t().sec_brightness),
+            move || {
+                snapshot_for(&key_cur_val)
+                    .map(|m| m.brightness as f64)
+                    .unwrap_or(0.0)
+            },
+            move |v| {
+                let clamped = v.round().clamp(0.0, 100.0) as u32;
+                store.set_brightness(&key_cur_set, clamped);
+            },
+            move || store.offset_monitor_brightness(&key_cur_dec, -5),
+            move || store.offset_monitor_brightness(&key_cur_inc, 5),
+        ),
+        true,
+        move || {
+            let key_min_set = key_min_set.clone();
+            let key_min_dec = key_min_dec.clone();
+            let key_min_inc = key_min_inc.clone();
+            let key_max_set = key_max_set.clone();
+            let key_max_dec = key_max_dec.clone();
+            let key_max_inc = key_max_inc.clone();
+            let key_sdr = key_sdr.clone();
+            let key_hide = key_hide.clone();
+
             view()
                 .w_full()
-                .px(px(16.0))
-                .py(px(14.0))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(12.0))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(icon_sized(
-                            FluentIcon::Monitor,
-                            20.0,
-                            FluentColors::text_primary(),
-                        ))
-                        .child(view().gap(px(5.0)).child(title_row).child(badge_row)),
-                )
-                .child(fluent_number_box(
-                    96.0,
-                    0.0,
-                    100.0,
-                    1.0,
-                    "%",
-                    move || SharedString::from(store.t().sec_brightness),
-                    move || {
-                        snapshot_for(&key_cur_val)
-                            .map(|m| m.brightness as f64)
-                            .unwrap_or(0.0)
-                    },
-                    move |v| {
-                        let clamped = v.round().clamp(0.0, 100.0) as u32;
-                        store.set_brightness(&key_cur_set, clamped);
-                    },
-                    move || store.offset_monitor_brightness(&key_cur_dec, -5),
-                    move || store.offset_monitor_brightness(&key_cur_inc, 5),
-                )),
-        )
-        .child(divider())
-        .child(
-            view()
-                .w_full()
-                .pl(px(48.0))
-                .pr(px(16.0))
-                .py(px(12.0))
-                .bg(FluentColors::card_secondary())
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(
-                    text(move || SharedString::from(store.t().brightness_range))
-                        .text_size(px(13.5))
-                        .text_color(FluentColors::text_primary()),
-                )
-                .child(
+                .flex_col()
+                .child(settings_expander_row(
+                    move || SharedString::from(store.t().brightness_range),
                     view()
                         .flex_row()
                         .items_center()
@@ -702,7 +674,6 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                             0.0,
                             80.0,
                             5.0,
-                            "%",
                             move || SharedString::from(store.t().min_brightness),
                             move || min_val.get() as f64,
                             move |v| {
@@ -739,7 +710,6 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                             20.0,
                             100.0,
                             5.0,
-                            "%",
                             move || SharedString::from(store.t().max_brightness),
                             move || max_val.get() as f64,
                             move |v| {
@@ -752,7 +722,8 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                             },
                             move || {
                                 let floor = min_val.get_untracked() + 5;
-                                let next = max_val.get_untracked().saturating_sub(5).max(floor).max(20);
+                                let next =
+                                    max_val.get_untracked().saturating_sub(5).max(floor).max(20);
                                 max_val.set(next);
                                 store.update_monitor_override(&key_max_dec, |o| {
                                     o.max_brightness = next;
@@ -766,76 +737,50 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                                 });
                             },
                         )),
-                ),
-        )
-        .child(when(
-            move || hdr_supported.get(),
-            move || {
-                let key_sdr_row = key_sdr.clone();
-                view()
-                    .w_full()
-                    .flex_col()
-                    .child(divider())
-                    .child(
+                ))
+                .child(when(
+                    move || hdr_supported.get(),
+                    move || {
+                        let key_sdr_row = key_sdr.clone();
                         view()
                             .w_full()
-                            .pl(px(48.0))
-                            .pr(px(16.0))
-                            .py(px(12.0))
-                            .bg(FluentColors::card_secondary())
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(16.0))
-                            .child(
-                                text(move || SharedString::from(store.t().sdr_when_hdr))
-                                    .text_size(px(13.5))
-                                    .text_color(FluentColors::text_primary()),
-                            )
-                            .child(toggle_switch(
-                                move || sdr_state.get(),
+                            .flex_col()
+                            .child(divider())
+                            .child(settings_expander_row(
                                 move || SharedString::from(store.t().sdr_when_hdr),
-                                Some(on_off_text(store, move || sdr_state.get())),
-                                move |v| {
-                                    sdr_state.set(v);
-                                    store.update_monitor_override(&key_sdr_row, |o| {
-                                        o.use_sdr_when_hdr = v;
-                                    });
-                                },
-                            )),
-                    )
-            },
-        ))
-        .child(divider())
-        .child(
-            view()
-                .w_full()
-                .pl(px(48.0))
-                .pr(px(16.0))
-                .py(px(12.0))
-                .bg(FluentColors::card_secondary())
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(16.0))
-                .child(
-                    text(move || SharedString::from(store.t().hide_display))
-                        .text_size(px(13.5))
-                        .text_color(FluentColors::text_primary()),
-                )
-                .child(toggle_switch(
-                    move || hidden_state.get(),
-                    move || SharedString::from(store.t().hide_display),
-                    Some(on_off_text(store, move || hidden_state.get())),
-                    move |v| {
-                        hidden_state.set(v);
-                        store.update_monitor_override(&key_hide, |o| o.hidden = v);
+                                toggle_switch(
+                                    move || sdr_state.get(),
+                                    move || SharedString::from(store.t().sdr_when_hdr),
+                                    Some(on_off_text(store, move || sdr_state.get())),
+                                    move |v| {
+                                        sdr_state.set(v);
+                                        store.update_monitor_override(&key_sdr_row, |o| {
+                                            o.use_sdr_when_hdr = v;
+                                        });
+                                    },
+                                ),
+                            ))
                     },
-                )),
-        )
+                ))
+                .child(divider())
+                .child(settings_expander_row(
+                    move || SharedString::from(store.t().hide_display),
+                    toggle_switch(
+                        move || hidden_state.get(),
+                        move || SharedString::from(store.t().hide_display),
+                        Some(on_off_text(store, move || hidden_state.get())),
+                        move |v| {
+                            hidden_state.set(v);
+                            store.update_monitor_override(&key_hide, |o| o.hidden = v);
+                        },
+                    ),
+                ))
+                .into_element()
+        },
+    )
 }
 
-/// Startup toggle + per-rule Hour/Minute/Brightness editable steppers (keyed by rule ID so
+/// Startup toggle + per-rule Hour/Minute/Brightness Compact NumberBox controls (keyed by rule ID so
 /// edits never unmount a card or drop focus/animations).
 fn render_schedules_page(store: LumaStore) -> impl IntoElement {
     let rule_ids = computed(move || {
@@ -852,7 +797,7 @@ fn render_schedules_page(store: LumaStore) -> impl IntoElement {
         .w_full()
         .gap(px(4.0))
         .child(settings_card_standalone(
-            FluentIcon::Clock,
+            LumaIcon::Clock,
             move || SharedString::from(store.t().apply_sched_startup),
             Option::<&'static str>::None,
             toggle_switch(
@@ -878,14 +823,7 @@ fn render_schedules_page(store: LumaStore) -> impl IntoElement {
 }
 
 fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
-    let rule_of = move || {
-        store
-            .cfg
-            .get()
-            .schedules
-            .into_iter()
-            .find(|r| r.id == id)
-    };
+    let rule_of = move || store.cfg.get().schedules.into_iter().find(|r| r.id == id);
     let is_enabled = move || rule_of().is_some_and(|r| r.enabled);
     let is_smooth = move || rule_of().is_some_and(|r| r.smooth_transition);
 
@@ -906,7 +844,7 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                         .gap(px(10.0))
                         .child(dynamic(move || {
                             icon_sized(
-                                FluentIcon::Theme,
+                                LumaIcon::Theme,
                                 16.0,
                                 if is_enabled() {
                                     FluentColors::accent_default()
@@ -981,7 +919,7 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                                 .active(|st| st.bg(FluentColors::subtle_tertiary()))
                                 .on_press(move || store.remove_schedule(id))
                                 .child(icon_sized(
-                                    FluentIcon::Delete,
+                                    LumaIcon::Delete,
                                     15.0,
                                     FluentColors::text_secondary(),
                                 )),
@@ -1014,7 +952,6 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                             0.0,
                             23.0,
                             1.0,
-                            "",
                             move || SharedString::from(store.t().label_hour),
                             move || rule_of().map(|r| r.hour as f64).unwrap_or(0.0),
                             move |v| {
@@ -1023,12 +960,12 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                             },
                             move || {
                                 store.update_schedule(id, |r| {
-                                    r.hour = (r.hour as i32 - 1).rem_euclid(24) as u8;
+                                    r.hour = r.hour.saturating_sub(1);
                                 });
                             },
                             move || {
                                 store.update_schedule(id, |r| {
-                                    r.hour = (r.hour as i32 + 1).rem_euclid(24) as u8;
+                                    r.hour = r.hour.saturating_add(1).min(23);
                                 });
                             },
                         )),
@@ -1048,7 +985,6 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                             0.0,
                             59.0,
                             1.0,
-                            "",
                             move || SharedString::from(store.t().label_minute),
                             move || rule_of().map(|r| r.minute as f64).unwrap_or(0.0),
                             move |v| {
@@ -1057,12 +993,12 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                             },
                             move || {
                                 store.update_schedule(id, |r| {
-                                    r.minute = (r.minute as i32 - 15).rem_euclid(60) as u8;
+                                    r.minute = r.minute.saturating_sub(15);
                                 });
                             },
                             move || {
                                 store.update_schedule(id, |r| {
-                                    r.minute = (r.minute as i32 + 15).rem_euclid(60) as u8;
+                                    r.minute = r.minute.saturating_add(15).min(59);
                                 });
                             },
                         )),
@@ -1082,7 +1018,6 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                             0.0,
                             100.0,
                             5.0,
-                            "%",
                             move || SharedString::from(store.t().label_brightness),
                             move || rule_of().map(|r| r.brightness as f64).unwrap_or(50.0),
                             move |v| {
@@ -1117,7 +1052,7 @@ fn render_hotkeys_page(store: LumaStore) -> impl IntoElement {
         .w_full()
         .gap(px(4.0))
         .child(settings_card_standalone(
-            FluentIcon::Sliders,
+            LumaIcon::Sliders,
             move || SharedString::from(store.t().hotkey_step),
             Option::<&'static str>::None,
             segmented(
@@ -1146,9 +1081,9 @@ fn render_hotkeys_page(store: LumaStore) -> impl IntoElement {
             let mut stack = settings_stack();
             for act in actions {
                 let icon_kind = match act {
-                    HotkeyAction::BrightnessUp | HotkeyAction::BrightnessDown => FluentIcon::Theme,
-                    HotkeyAction::ToggleFlyout => FluentIcon::Sliders,
-                    HotkeyAction::DisplaysOff => FluentIcon::Power,
+                    HotkeyAction::BrightnessUp | HotkeyAction::BrightnessDown => LumaIcon::Theme,
+                    HotkeyAction::ToggleFlyout => LumaIcon::Sliders,
+                    HotkeyAction::DisplaysOff => LumaIcon::Power,
                 };
                 let label_for = move || {
                     let s = store.t();

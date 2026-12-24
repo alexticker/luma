@@ -13,10 +13,11 @@ use crate::host::{
     find_popup_hwnd,
 };
 use crate::monitor::{HdrState, MonitorSnapshot, ddcci::input_source_label};
+use crate::ui::icons::LumaIcon;
 use crate::ui::luma_app_icon;
 use crate::ui::store::LumaStore;
 use crate::update::State as UpdateState;
-use fluent_ui::{FluentColors, FluentIcon, fluent_icon_button, fluent_slider, icon_sized};
+use fluent_ui::{FluentColors, fluent_icon_button, fluent_slider, icon_sized};
 use nsh_base::{button, tooltip};
 use nsh_core::{
     WheelEvent,
@@ -345,7 +346,7 @@ fn flyout_header_actions(store: LumaStore) -> impl IntoElement {
                     )
                     .on_press(move || store.open_settings(true))
                     .child(icon_sized(
-                        FluentIcon::Download,
+                        LumaIcon::Download,
                         11.5,
                         FluentColors::accent_default(),
                     ))
@@ -369,7 +370,7 @@ fn flyout_header_actions(store: LumaStore) -> impl IntoElement {
                 .border(px(1.0))
                 .border_color(FluentColors::card_stroke())
                 .child(icon_sized(
-                    FluentIcon::Download,
+                    LumaIcon::Download,
                     11.5,
                     FluentColors::accent_default(),
                 ))
@@ -398,7 +399,7 @@ fn flyout_header_actions(store: LumaStore) -> impl IntoElement {
                     move || {
                         let linked = store.cfg.get().linked_sliders;
                         icon_sized(
-                            FluentIcon::Link,
+                            LumaIcon::Link,
                             14.5,
                             if linked {
                                 FluentColors::text_on_accent()
@@ -415,10 +416,7 @@ fn flyout_header_actions(store: LumaStore) -> impl IntoElement {
         .child(fluent_icon_button(
             || false,
             move || SharedString::from(store.t().menu_settings),
-            || {
-                icon_sized(FluentIcon::Settings, 14.5, FluentColors::text_secondary())
-                    .into_element()
-            },
+            || icon_sized(LumaIcon::Settings, 14.5, FluentColors::text_secondary()).into_element(),
             move || store.open_settings(false),
         ))
 }
@@ -435,61 +433,61 @@ fn render_flyout_body(store: LumaStore) -> impl IntoElement {
         (needs_scroll, entries)
     });
 
-    view().flex_1().w_full().min_h(px(0.0)).child(dynamic(move || {
-        let (needs_scroll, entries) = layout_key.get();
-        let inner = if entries.is_empty() {
-            view()
-                .w_full()
-                .h(px(40.0))
-                .items_center()
-                .justify_center()
-                .child(
-                    text(move || SharedString::from(store.t().no_displays))
-                        .text_size(px(13.0))
-                        .text_color(FluentColors::text_secondary()),
-                )
-                .into_element()
-        } else {
-            let mut list = view().w_full().gap(px(10.0));
-            for (idx, (key, show_contrast)) in entries.into_iter().enumerate() {
-                if idx > 0 {
-                    list = list.child(
-                        view()
-                            .w_full()
-                            .h(px(DIVIDER_H))
-                            .bg(FluentColors::divider_stroke()),
-                    );
+    view()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .child(dynamic(move || {
+            let (needs_scroll, entries) = layout_key.get();
+            let inner = if entries.is_empty() {
+                view()
+                    .w_full()
+                    .h(px(40.0))
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(move || SharedString::from(store.t().no_displays))
+                            .text_size(px(13.0))
+                            .text_color(FluentColors::text_secondary()),
+                    )
+                    .into_element()
+            } else {
+                let mut list = view().w_full().gap(px(10.0));
+                for (idx, (key, show_contrast)) in entries.into_iter().enumerate() {
+                    if idx > 0 {
+                        list = list.child(
+                            view()
+                                .w_full()
+                                .h(px(DIVIDER_H))
+                                .bg(FluentColors::divider_stroke()),
+                        );
+                    }
+                    list = list.child(monitor_flyout_row(store, key, show_contrast));
                 }
-                list = list.child(monitor_flyout_row(store, key, show_contrast));
-            }
-            list.into_element()
-        };
+                list.into_element()
+            };
 
-        if needs_scroll {
-            scroll()
-                .size_full()
-                .px(px(PAD_X))
-                .pt(px(BODY_PAD_TOP))
-                .pb(px(BODY_PAD_BOTTOM))
-                .child(inner)
-                .into_element()
-        } else {
-            view()
-                .size_full()
-                .px(px(PAD_X))
-                .pt(px(BODY_PAD_TOP))
-                .pb(px(BODY_PAD_BOTTOM))
-                .child(inner)
-                .into_element()
-        }
-    }))
+            if needs_scroll {
+                scroll()
+                    .size_full()
+                    .px(px(PAD_X))
+                    .pt(px(BODY_PAD_TOP))
+                    .pb(px(BODY_PAD_BOTTOM))
+                    .child(inner)
+                    .into_element()
+            } else {
+                view()
+                    .size_full()
+                    .px(px(PAD_X))
+                    .pt(px(BODY_PAD_TOP))
+                    .pb(px(BODY_PAD_BOTTOM))
+                    .child(inner)
+                    .into_element()
+            }
+        }))
 }
 
-fn monitor_flyout_row(
-    store: LumaStore,
-    key: String,
-    show_contrast: bool,
-) -> impl IntoElement {
+fn monitor_flyout_row(store: LumaStore, key: String, show_contrast: bool) -> impl IntoElement {
     let snapshot_for = move |k: &str| -> Option<MonitorSnapshot> {
         store.monitors.get().into_iter().find(|m| m.key == k)
     };
@@ -590,15 +588,11 @@ fn monitor_flyout_row(
                             },
                             move || {
                                 if hdr_active.get() {
-                                    icon_sized(
-                                        FluentIcon::Hdr,
-                                        14.5,
-                                        FluentColors::accent_default(),
-                                    )
-                                    .into_element()
+                                    icon_sized(LumaIcon::Hdr, 14.5, FluentColors::accent_default())
+                                        .into_element()
                                 } else {
                                     icon_sized(
-                                        FluentIcon::HdrOff,
+                                        LumaIcon::HdrOff,
                                         14.5,
                                         FluentColors::text_secondary(),
                                     )
@@ -618,7 +612,7 @@ fn monitor_flyout_row(
                             move || SharedString::from(store.t().menu_turn_off_this),
                             || {
                                 icon_sized(
-                                    FluentIcon::MonitorOff,
+                                    LumaIcon::MonitorOff,
                                     14.5,
                                     FluentColors::text_secondary(),
                                 )
@@ -637,7 +631,7 @@ fn monitor_flyout_row(
         .items_center()
         .gap(px(10.0))
         .child(icon_sized(
-            FluentIcon::Theme,
+            LumaIcon::Theme,
             16.0,
             FluentColors::text_primary(),
         ))
@@ -684,7 +678,7 @@ fn monitor_flyout_row(
                 .items_center()
                 .gap(px(10.0))
                 .child(icon_sized(
-                    FluentIcon::Contrast,
+                    LumaIcon::Contrast,
                     16.0,
                     FluentColors::text_primary(),
                 ))
