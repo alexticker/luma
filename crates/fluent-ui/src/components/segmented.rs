@@ -6,10 +6,10 @@
 //! zero-overshoot Fluent spring on every selection change.
 
 use crate::{
-    motion::{DURATION_FASTER_MS, FAST_OUT_SLOW_IN, segmented_spring},
-    theme::{
-        FluentColors,
-        geometry::{CONTROL_CORNER_RADIUS, TYPE_BODY},
+    primitives::surface::focus_ring,
+    tokens::{
+        CONTROL_CORNER_RADIUS, CONTROL_PAD_X, DURATION_FASTER_MS, FAST_OUT_SLOW_IN, FluentColors,
+        SPACE_S, SPACE_XXS, TYPE_BODY, TYPE_SMALL_CAPTION, segmented_spring,
     },
 };
 use nsh_base::button;
@@ -19,8 +19,19 @@ use nsh_core::{
     prelude::*,
 };
 
-const TROUGH_PAD: f32 = 2.0;
-const ITEM_GAP: f32 = 2.0;
+const TROUGH_PAD: f32 = SPACE_XXS; // 2px
+const ITEM_GAP: f32 = SPACE_XXS; // 2px
+const STANDARD_ITEM_HEIGHT: f32 = 28.0;
+const COMPACT_ITEM_HEIGHT: f32 = 22.0;
+
+fn segment_metrics(ws: &[f32], idx: usize) -> Option<(f32, f32)> {
+    let w = *ws.get(idx)?;
+    if w <= 0.5 || ws[..idx].iter().any(|&pw| pw <= 0.5) {
+        return None;
+    }
+    let x = TROUGH_PAD + ws[..idx].iter().sum::<f32>() + idx as f32 * ITEM_GAP;
+    Some((x, w))
+}
 
 fn segmented_inner<T: Copy + PartialEq + 'static>(
     items: Vec<(Box<dyn Fn() -> SharedString>, T)>,
@@ -38,15 +49,6 @@ fn segmented_inner<T: Copy + PartialEq + 'static>(
     let initialized = stored(false);
     let last_target_x = stored(TROUGH_PAD);
 
-    let metrics_for = |ws: &[f32], idx: usize| -> Option<(f32, f32)> {
-        let w = *ws.get(idx)?;
-        if w <= 0.5 || ws[..idx].iter().any(|&pw| pw <= 0.5) {
-            return None;
-        }
-        let x = TROUGH_PAD + ws[..idx].iter().sum::<f32>() + idx as f32 * ITEM_GAP;
-        Some((x, w))
-    };
-
     // Drive GPU sliding pill whenever selection or measured widths change.
     // Never snap-cancel an in-flight spring when reactive labels (e.g. "自动" <-> "Auto")
     // relayout on the next frame; instead retarget the running spring smoothly.
@@ -58,7 +60,7 @@ fn segmented_inner<T: Copy + PartialEq + 'static>(
             let Some(idx) = values.iter().position(|&v| v == active) else {
                 return;
             };
-            let Some((target_x, _)) = metrics_for(&ws, idx) else {
+            let Some((target_x, _)) = segment_metrics(&ws, idx) else {
                 return;
             };
             if !initialized.get() || reduce_motion() {
@@ -78,7 +80,7 @@ fn segmented_inner<T: Copy + PartialEq + 'static>(
         let Some(idx) = values.iter().position(|&v| v == active) else {
             return 0.0_f32;
         };
-        metrics_for(&ws, idx).map(|(_, w)| w).unwrap_or(0.0)
+        segment_metrics(&ws, idx).map(|(_, w)| w).unwrap_or(0.0)
     });
 
     let sliding_pill = view()
@@ -143,12 +145,7 @@ fn segmented_inner<T: Copy + PartialEq + 'static>(
                         }
                     })
                 })
-                .focus_visible(|s| {
-                    s.ring(px(2.0))
-                        .ring_color(FluentColors::focus_stroke_outer())
-                        .ring_offset(px(1.0))
-                        .ring_offset_color(FluentColors::focus_stroke_inner())
-                })
+                .focus_visible(focus_ring)
                 .on_layout(move |b: &Bounds<Points>| {
                     let w = b.size.width.0;
                     if w > 0.5 {
@@ -197,7 +194,14 @@ pub fn segmented_reactive<T: Copy + PartialEq + 'static>(
     current: impl Fn() -> T + Copy + 'static,
     on_select: impl Fn(T) + Clone + 'static,
 ) -> impl IntoElement {
-    segmented_inner(items, current, on_select, 28.0, 12.0, TYPE_BODY - 1.0)
+    segmented_inner(
+        items,
+        current,
+        on_select,
+        STANDARD_ITEM_HEIGHT,
+        CONTROL_PAD_X,
+        TYPE_BODY - 1.0,
+    )
 }
 
 /// Standard `28px` WinUI 3 `Segmented` control with static labels and GPU sliding pill animation.
@@ -214,4 +218,35 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         })
         .collect();
     segmented_reactive(wrapped, current, on_select)
+}
+
+/// Compact `22px` `Segmented` control (used in preview toolbar) with the same GPU sliding pill.
+pub fn segmented_compact<T: Copy + PartialEq + 'static>(
+    items: Vec<(Box<dyn Fn() -> SharedString>, T)>,
+    current: impl Fn() -> T + Copy + 'static,
+    on_select: impl Fn(T) + Clone + 'static,
+) -> impl IntoElement {
+    segmented_inner(
+        items,
+        current,
+        on_select,
+        COMPACT_ITEM_HEIGHT,
+        SPACE_S,
+        TYPE_SMALL_CAPTION,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_metrics_computes_cumulative_pill_offsets() {
+        let widths = [48.0, 62.0, 54.0];
+        assert_eq!(segment_metrics(&widths, 0), Some((2.0, 48.0)));
+        assert_eq!(segment_metrics(&widths, 1), Some((52.0, 62.0)));
+        assert_eq!(segment_metrics(&widths, 2), Some((116.0, 54.0)));
+        assert_eq!(segment_metrics(&widths, 3), None);
+        assert_eq!(segment_metrics(&[0.0, 62.0], 1), None);
+    }
 }
