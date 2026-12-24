@@ -10,9 +10,9 @@ use crate::ui::store::{LumaStore, SettingsPage};
 use crate::update::{ARCH, Error as UpdateError, State as UpdateState, VERSION};
 use fluent_ui::{
     ButtonVariant, FluentColors, FluentIcon, InfoSeverity, NavItemSpec, accent_button,
-    content_surface, divider, fluent_button, fluent_number_box_sized, fluent_number_stepper,
-    icon_sized, info_bar, navigation_pane, page_container, section_header, segmented,
-    segmented_reactive, settings_card_standalone, settings_group, settings_stack,
+    content_surface, divider, fluent_button, fluent_number_box, icon_sized, info_bar,
+    navigation_pane, page_container, section_header, segmented, segmented_reactive,
+    settings_card_standalone, settings_group, settings_stack,
     theme::geometry::{CONTROL_CORNER_RADIUS, TYPE_TITLE},
     title_bar_with_icon, toggle_switch,
 };
@@ -559,8 +559,11 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
     let key_backend = key.clone();
     let key_hdr_lbl = key.clone();
     let key_hdr_acc = key.clone();
+    let key_hdr_sup = key.clone();
     let key_cur_val = key.clone();
     let key_cur_set = key.clone();
+    let key_cur_dec = key.clone();
+    let key_cur_inc = key.clone();
     let key_min_set = key.clone();
     let key_min_dec = key.clone();
     let key_min_inc = key.clone();
@@ -572,6 +575,9 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
 
     let hdr_active = computed(move || {
         snapshot_for(&key_hdr_acc).is_some_and(|m| matches!(m.hdr_state, HdrState::Active))
+    });
+    let hdr_supported = computed(move || {
+        snapshot_for(&key_hdr_sup).is_some_and(|m| !matches!(m.hdr_state, HdrState::Unsupported))
     });
 
     let title_row = view()
@@ -609,7 +615,7 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                 let s = store.t();
                 let badge = snapshot_for(&key_backend)
                     .map(|m| m.backend_badge_i18n(s))
-                    .unwrap_or("DDC/CI");
+                    .unwrap_or(s.backend_unsupported);
                 SharedString::from(badge)
             },
             || false,
@@ -649,9 +655,8 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                         ))
                         .child(view().gap(px(5.0)).child(title_row).child(badge_row)),
                 )
-                .child(fluent_number_box_sized(
-                    74.0,
-                    30.0,
+                .child(fluent_number_box(
+                    96.0,
                     0.0,
                     100.0,
                     1.0,
@@ -666,29 +671,34 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                         let clamped = v.round().clamp(0.0, 100.0) as u32;
                         store.set_brightness(&key_cur_set, clamped);
                     },
+                    move || store.offset_monitor_brightness(&key_cur_dec, -5),
+                    move || store.offset_monitor_brightness(&key_cur_inc, 5),
                 )),
         )
         .child(divider())
         .child(
             view()
                 .w_full()
-                .px(px(16.0))
+                .pl(px(48.0))
+                .pr(px(16.0))
                 .py(px(12.0))
+                .bg(FluentColors::card_secondary())
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap(px(16.0))
                 .child(
+                    text(move || SharedString::from(store.t().brightness_range))
+                        .text_size(px(13.5))
+                        .text_color(FluentColors::text_primary()),
+                )
+                .child(
                     view()
                         .flex_row()
                         .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            text(move || SharedString::from(store.t().min_brightness))
-                                .text_size(px(13.0))
-                                .text_color(FluentColors::text_secondary()),
-                        )
-                        .child(fluent_number_stepper(
+                        .gap(px(8.0))
+                        .child(fluent_number_box(
+                            92.0,
                             0.0,
                             80.0,
                             5.0,
@@ -718,19 +728,14 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                                     o.min_brightness = next;
                                 });
                             },
-                        )),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
+                        ))
                         .child(
-                            text(move || SharedString::from(store.t().max_brightness))
+                            text("–")
                                 .text_size(px(13.0))
-                                .text_color(FluentColors::text_secondary()),
+                                .text_color(FluentColors::text_tertiary()),
                         )
-                        .child(fluent_number_stepper(
+                        .child(fluent_number_box(
+                            92.0,
                             20.0,
                             100.0,
                             5.0,
@@ -763,58 +768,70 @@ fn monitor_settings_card(store: LumaStore, key: String) -> impl IntoElement {
                         )),
                 ),
         )
+        .child(when(
+            move || hdr_supported.get(),
+            move || {
+                let key_sdr_row = key_sdr.clone();
+                view()
+                    .w_full()
+                    .flex_col()
+                    .child(divider())
+                    .child(
+                        view()
+                            .w_full()
+                            .pl(px(48.0))
+                            .pr(px(16.0))
+                            .py(px(12.0))
+                            .bg(FluentColors::card_secondary())
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                text(move || SharedString::from(store.t().sdr_when_hdr))
+                                    .text_size(px(13.5))
+                                    .text_color(FluentColors::text_primary()),
+                            )
+                            .child(toggle_switch(
+                                move || sdr_state.get(),
+                                move || SharedString::from(store.t().sdr_when_hdr),
+                                Some(on_off_text(store, move || sdr_state.get())),
+                                move |v| {
+                                    sdr_state.set(v);
+                                    store.update_monitor_override(&key_sdr_row, |o| {
+                                        o.use_sdr_when_hdr = v;
+                                    });
+                                },
+                            )),
+                    )
+            },
+        ))
         .child(divider())
         .child(
             view()
                 .w_full()
-                .px(px(16.0))
+                .pl(px(48.0))
+                .pr(px(16.0))
                 .py(px(12.0))
+                .bg(FluentColors::card_secondary())
                 .flex_row()
                 .items_center()
                 .justify_between()
                 .gap(px(16.0))
                 .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            text(move || SharedString::from(store.t().sdr_when_hdr))
-                                .text_size(px(13.0))
-                                .text_color(FluentColors::text_primary()),
-                        )
-                        .child(toggle_switch(
-                            move || sdr_state.get(),
-                            move || SharedString::from(store.t().sdr_when_hdr),
-                            Some(on_off_text(store, move || sdr_state.get())),
-                            move |v| {
-                                sdr_state.set(v);
-                                store.update_monitor_override(&key_sdr, |o| {
-                                    o.use_sdr_when_hdr = v;
-                                });
-                            },
-                        )),
+                    text(move || SharedString::from(store.t().hide_display))
+                        .text_size(px(13.5))
+                        .text_color(FluentColors::text_primary()),
                 )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            text(move || SharedString::from(store.t().hide_display))
-                                .text_size(px(13.0))
-                                .text_color(FluentColors::text_primary()),
-                        )
-                        .child(toggle_switch(
-                            move || hidden_state.get(),
-                            move || SharedString::from(store.t().hide_display),
-                            Some(on_off_text(store, move || hidden_state.get())),
-                            move |v| {
-                                hidden_state.set(v);
-                                store.update_monitor_override(&key_hide, |o| o.hidden = v);
-                            },
-                        )),
-                ),
+                .child(toggle_switch(
+                    move || hidden_state.get(),
+                    move || SharedString::from(store.t().hide_display),
+                    Some(on_off_text(store, move || hidden_state.get())),
+                    move |v| {
+                        hidden_state.set(v);
+                        store.update_monitor_override(&key_hide, |o| o.hidden = v);
+                    },
+                )),
         )
 }
 
@@ -975,11 +992,13 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
         .child(
             view()
                 .w_full()
-                .px(px(16.0))
-                .py(px(10.0))
+                .pl(px(42.0))
+                .pr(px(16.0))
+                .py(px(12.0))
+                .bg(FluentColors::card_secondary())
                 .flex_row()
                 .items_center()
-                .gap(px(18.0))
+                .gap(px(20.0))
                 .child(
                     view()
                         .flex_row()
@@ -987,10 +1006,11 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                         .gap(px(8.0))
                         .child(
                             text(move || SharedString::from(store.t().label_hour))
-                                .text_size(px(12.5))
-                                .text_color(FluentColors::text_secondary()),
+                                .text_size(px(13.0))
+                                .text_color(FluentColors::text_primary()),
                         )
-                        .child(fluent_number_stepper(
+                        .child(fluent_number_box(
+                            80.0,
                             0.0,
                             23.0,
                             1.0,
@@ -1020,10 +1040,11 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                         .gap(px(8.0))
                         .child(
                             text(move || SharedString::from(store.t().label_minute))
-                                .text_size(px(12.5))
-                                .text_color(FluentColors::text_secondary()),
+                                .text_size(px(13.0))
+                                .text_color(FluentColors::text_primary()),
                         )
-                        .child(fluent_number_stepper(
+                        .child(fluent_number_box(
+                            80.0,
                             0.0,
                             59.0,
                             1.0,
@@ -1053,10 +1074,11 @@ fn schedule_rule_card(store: LumaStore, id: u32) -> impl IntoElement {
                         .gap(px(8.0))
                         .child(
                             text(move || SharedString::from(store.t().label_brightness))
-                                .text_size(px(12.5))
-                                .text_color(FluentColors::text_secondary()),
+                                .text_size(px(13.0))
+                                .text_color(FluentColors::text_primary()),
                         )
-                        .child(fluent_number_stepper(
+                        .child(fluent_number_box(
+                            96.0,
                             0.0,
                             100.0,
                             5.0,
